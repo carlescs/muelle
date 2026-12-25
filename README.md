@@ -125,6 +125,23 @@ El tag llega al compose en la variable que elijas en el stack (`LYDIUS_VERSION`,
 
 Cada push a `main` publica `ghcr.io/carlescs/muelle:latest` y `:sha-<commit>`, para amd64 y arm64, si pasan las pruebas. Un tag `v1.2.3` publica además `:1.2.3` y `:1.2`. Elige cuál usar con `MUELLE_VERSION` en `.env`.
 
+## Estructura
+
+```
+cmd/muelle/        arranque, configuración y órdenes de consola
+internal/
+  model/           tipos y reglas sin dependencias externas
+  store/           PostgreSQL y migraciones (migrations/*.sql)
+  auth/            usuarios, contraseñas y sesiones
+  git/, docker/    clientes de los programas git y docker
+  command/         entorno con el que se ejecutan
+  deploy/          cola, despliegue, vuelta atrás y vigilancia de Git
+  server/          rutas HTTP, webhooks e interfaz (static/)
+  testkit/         utilidades comunes de las pruebas
+```
+
+Las dependencias van en un solo sentido: `server` → `deploy` → `store`, `git`, `docker` → `model`. Para cambiar la base de datos, añade otro fichero `.sql`; no edites los ya publicados.
+
 ## Desarrollo
 
 Para construir la imagen en local: `docker build -t ghcr.io/carlescs/muelle:latest .`

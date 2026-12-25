@@ -1,0 +1,107 @@
+package server
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/carlescs/muelle/internal/model"
+)
+
+// Hooks atiende solo los webhooks, para poder publicarlos sin la interfaz.
+func (s *Server) Hooks() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", healthz)
+	mux.HandleFunc("POST /hooks/repo/{id}", api(s.hookGitHub))
+	mux.HandleFunc("POST /hooks/stack/{name}", api(s.hookCI))
+	mux.HandleFunc("GET /hooks/stack/{name}/deployments/{id}", api(s.hookStatus))
+	return mux
+}
+
+var errHookAuth = model.Error{Kind: model.KindUnauthorized, Message: "No autorizado"}
+
+// hookGitHub recibe los webhooks de GitHub (también los de Gitea y Forgejo).
+func (s *Server) hookGitHub(_ http.ResponseWriter, r *http.Request) (any, error) {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return nil, model.Invalid("Cuerpo no válido")
+	}
+	st := s.store.Snapshot()
+	repo := st.Repo(r.PathValue("id"))
+	if repo == nil {
+		return nil, errHookAuth
+	}
+	mac := hmac.New(sha256.New, []byte(repo.HookSecret))
+	mac.Write(body)
+	got, err := hex.DecodeString(strings.TrimPrefix(r.Header.Get("X-Hub-Signature-256"), "sha256="))
+	if err != nil || !hmac.Equal(got, mac.Sum(nil)) {
+		return nil, errHookAuth
+	}
+	if ev := r.Header.Get("X-GitHub-Event"); ev != "push" {
+		return map[string]string{"ignored": ev}, nil
+	}
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
+		form, _ := url.ParseQuery(string(body))
+		body = []byte(form.Get("payload"))
+	}
+	var push struct{ Ref string }
+	if err := json.Unmarshal(body, &push); err != nil {
+		return nil, model.Invalid("JSON no válido")
+	}
+	if push.Ref != "refs/heads/"+repo.Branch {
+		return map[string]string{"ignored": push.Ref}, nil
+	}
+	go func() { // GitHub corta a los 10 segundos
+		if err := s.engine.CheckRepo(s.ctx, repo.ID); err != nil {
+			log.Printf("webhook de %s: %v", repo.URL, err)
+		}
+	}()
+	return nil, nil
+}
+
+func (s *Server) hookStack(r *http.Request) (*model.Stack, error) {
+	st := s.store.Snapshot()
+	x := st.Stack(r.PathValue("name"))
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if x == nil || !ok || subtle.ConstantTimeCompare([]byte(token), []byte(x.HookSecret)) != 1 {
+		return nil, errHookAuth
+	}
+	return x, nil
+}
+
+// hookCI despliega un stack desde CI, opcionalmente con {"tag":"1.2.3"}.
+func (s *Server) hookCI(_ http.ResponseWriter, r *http.Request) (any, error) {
+	x, err := s.hookStack(r)
+	if err != nil {
+		return nil, err
+	}
+	var in struct{ Tag string }
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
+		return nil, model.Invalid("JSON no válido")
+	}
+	return s.enqueue(model.Deployment{Stack: x.Name, Trigger: "ci", Tag: in.Tag})
+}
+
+// hookStatus permite a CI esperar el resultado.
+func (s *Server) hookStatus(_ http.ResponseWriter, r *http.Request) (any, error) {
+	x, err := s.hookStack(r)
+	if err != nil {
+		return nil, err
+	}
+	id, _ := strconv.Atoi(r.PathValue("id"))
+	st := s.store.Snapshot()
+	d := st.Deployment(id)
+	if d == nil || d.Stack != x.Name {
+		return nil, model.ErrNotFound
+	}
+	return map[string]any{"id": d.ID, "status": d.Status, "error": d.Error}, nil
+}

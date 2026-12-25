@@ -1,4 +1,5 @@
-package main
+// Package git lee los repositorios con el programa git.
+package git
 
 import (
 	"bytes"
@@ -15,35 +16,33 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/carlescs/muelle/internal/command"
+	"github.com/carlescs/muelle/internal/model"
 )
 
-// Git maneja un clon bare por repositorio y extrae cada stack a su propia carpeta.
-type Git struct {
+// Client maneja un clon bare por repositorio y extrae cada stack a su propia carpeta.
+type Client struct {
 	dir       string
 	protocols string // lista para GIT_ALLOW_PROTOCOL
 	mu        sync.Mutex
 }
 
-func (g *Git) bare(r *Repo) string { return filepath.Join(g.dir, "repos", r.ID+".git") }
+// New usa dir como carpeta de datos. protocols son los transportes permitidos, separados
+// por dos puntos, por ejemplo "http:https".
+func New(dir, protocols string) *Client { return &Client{dir: dir, protocols: protocols} }
 
-// baseEnv es una lista cerrada: las variables de Muelle (TZ, contraseña...) no
-// deben colarse en la interpolación de los ficheros compose.
-func baseEnv(dataDir string) []string {
-	env := []string{"HOME=" + filepath.Join(dataDir, "home")}
-	for _, k := range []string{"PATH", "DOCKER_HOST", "DOCKER_API_VERSION", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "SSL_CERT_FILE"} {
-		if v, ok := os.LookupEnv(k); ok {
-			env = append(env, k+"="+v)
-		}
-	}
-	return env
-}
+// Remove borra la copia local de un repositorio.
+func (g *Client) Remove(r *model.Repo) error { return os.RemoveAll(g.bare(r)) }
 
-func (g *Git) run(ctx context.Context, r *Repo, extraEnv []string, args ...string) ([]byte, error) {
+func (g *Client) bare(r *model.Repo) string { return filepath.Join(g.dir, "repos", r.ID+".git") }
+
+func (g *Client) run(ctx context.Context, r *model.Repo, extraEnv []string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"--git-dir", g.bare(r)}, args...)...)
 	cmd.WaitDelay = 5 * time.Second
-	cmd.Env = append(baseEnv(g.dir), "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL="+g.protocols)
+	cmd.Env = append(command.Env(g.dir), "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL="+g.protocols)
 	cmd.Env = append(cmd.Env, extraEnv...)
 	if r.Token != "" {
 		// Por entorno y limitado al host del repositorio: no aparece en `ps` ni se envía a otros.
@@ -66,8 +65,8 @@ func (g *Git) run(ctx context.Context, r *Repo, extraEnv []string, args ...strin
 	return out.Bytes(), nil
 }
 
-// remoteHead consulta el último commit de la rama sin descargar nada.
-func (g *Git) remoteHead(ctx context.Context, r *Repo) (string, error) {
+// RemoteHead consulta el último commit de la rama sin descargar nada.
+func (g *Client) RemoteHead(ctx context.Context, r *model.Repo) (string, error) {
 	if err := g.ensure(ctx, r); err != nil {
 		return "", err
 	}
@@ -82,7 +81,7 @@ func (g *Git) remoteHead(ctx context.Context, r *Repo) (string, error) {
 	return sha, nil
 }
 
-func (g *Git) ensure(ctx context.Context, r *Repo) error {
+func (g *Client) ensure(ctx context.Context, r *model.Repo) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if _, err := os.Stat(filepath.Join(g.bare(r), "HEAD")); err == nil {
@@ -92,8 +91,8 @@ func (g *Git) ensure(ctx context.Context, r *Repo) error {
 	return err
 }
 
-// fetch descarga el commit indicado, o el último de la rama si commit está vacío.
-func (g *Git) fetch(ctx context.Context, r *Repo, commit string) (string, error) {
+// Fetch descarga el commit indicado, o el último de la rama si commit está vacío.
+func (g *Client) Fetch(ctx context.Context, r *model.Repo, commit string) (string, error) {
 	if err := g.ensure(ctx, r); err != nil {
 		return "", err
 	}
@@ -113,13 +112,13 @@ func (g *Git) fetch(ctx context.Context, r *Repo, commit string) (string, error)
 	return strings.TrimSpace(string(out)), err
 }
 
-// tree devuelve el hash de la carpeta del stack; vacío si ya no existe.
-func (g *Git) tree(ctx context.Context, r *Repo, commit, file string) string {
-	return g.object(ctx, r, commit, path.Dir(file))
+// Tree devuelve el hash de la carpeta del stack; vacío si ya no existe.
+func (g *Client) Tree(ctx context.Context, r *model.Repo, commit, file string) string {
+	return g.Object(ctx, r, commit, path.Dir(file))
 }
 
-// object devuelve el hash de un fichero o carpeta; vacío si no está en el commit.
-func (g *Git) object(ctx context.Context, r *Repo, commit, name string) string {
+// Object devuelve el hash de un fichero o carpeta; vacío si no está en el commit.
+func (g *Client) Object(ctx context.Context, r *model.Repo, commit, name string) string {
 	if name == "." {
 		name = ""
 	}
@@ -130,18 +129,19 @@ func (g *Git) object(ctx context.Context, r *Repo, commit, name string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func (g *Git) subject(ctx context.Context, r *Repo, commit string) string {
+// Subject devuelve la primera línea del mensaje del commit.
+func (g *Client) Subject(ctx context.Context, r *model.Repo, commit string) string {
 	out, _ := g.run(ctx, r, nil, "log", "-1", "--format=%s", commit)
 	return strings.TrimSpace(string(out))
 }
 
-func (g *Git) show(ctx context.Context, r *Repo, commit, file string) ([]byte, error) {
+func (g *Client) show(ctx context.Context, r *model.Repo, commit, file string) ([]byte, error) {
 	return g.run(ctx, r, nil, "show", commit+":"+file)
 }
 
-// checkout deja en dest los ficheros del commit y escribe el .env efectivo.
+// Checkout deja en dest los ficheros del commit y escribe el .env efectivo.
 // No borra ficheros sin seguimiento: pueden ser datos de un volumen relativo.
-func (g *Git) checkout(ctx context.Context, r *Repo, commit, dest string, s *Stack) error {
+func (g *Client) Checkout(ctx context.Context, r *model.Repo, commit, dest string, s *model.Stack) error {
 	if err := os.MkdirAll(dest, 0o755); err != nil {
 		return err
 	}
@@ -165,6 +165,12 @@ func (g *Git) checkout(ctx context.Context, r *Repo, commit, dest string, s *Sta
 	return os.WriteFile(target, []byte(content), 0o600)
 }
 
+// ValidComposePath indica si name es la ruta relativa de un fichero compose.
+func ValidComposePath(name string) bool {
+	return composeFile.MatchString(name) && path.Clean(name) == name && filepath.IsLocal(name)
+}
+
+// Found es un fichero compose encontrado en un repositorio.
 type Found struct {
 	File    string `json:"file"`
 	Name    string `json:"name"`
@@ -178,8 +184,8 @@ var (
 	badNameChar = regexp.MustCompile(`[^a-z0-9_-]+`)
 )
 
-// scan busca ficheros compose y calcula el nombre de proyecto que usaría Compose.
-func (g *Git) scan(ctx context.Context, r *Repo, commit string) ([]Found, error) {
+// Scan busca ficheros compose y calcula el nombre de proyecto que usaría Compose.
+func (g *Client) Scan(ctx context.Context, r *model.Repo, commit string) ([]Found, error) {
 	out, err := g.run(ctx, r, nil, "ls-tree", "-r", "-z", "--name-only", commit)
 	if err != nil {
 		return nil, err

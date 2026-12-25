@@ -1,0 +1,90 @@
+package server_test
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/carlescs/muelle/internal/model"
+	"github.com/carlescs/muelle/internal/server"
+	"github.com/carlescs/muelle/internal/testkit"
+)
+
+func TestMain(m *testing.M) { testkit.Main(m) }
+
+func newServer(f *testkit.Fixture) *server.Server {
+	return server.New(context.Background(), f.Engine, f.Users)
+}
+
+func do(h http.Handler, method, path, body string, hdr map[string]string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	for k, v := range hdr {
+		r.Header.Set(k, v)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+func queued(f *testkit.Fixture) (names []string) {
+	for _, d := range f.Engine.Store.Snapshot().Deployments {
+		if d.Status == model.Queued {
+			names = append(names, d.Stack+":"+d.Trigger+":"+d.Tag)
+		}
+	}
+	return
+}
+
+func TestHooks(t *testing.T) {
+	f := testkit.New(t, map[string]string{"a/compose.yaml": testkit.Sleeper, "b/compose.yaml": testkit.Sleeper}, "a", "b")
+	h := newServer(f).Hooks()
+	bearer := func(s string) map[string]string { return map[string]string{"Authorization": "Bearer " + s} }
+	for name, c := range map[string]struct {
+		path string
+		hdr  map[string]string
+		body string
+		code int
+	}{
+		"sin token":     {"/hooks/stack/a", nil, "", 401},
+		"token de otro": {"/hooks/stack/a", bearer("b-secret"), "", 401},
+		"no existe":     {"/hooks/stack/zz", bearer(""), "", 401},
+		"tag peligroso": {"/hooks/stack/a", bearer("a-secret"), `{"tag":"$(x)"}`, 400},
+		"sin cuerpo":    {"/hooks/stack/b", bearer("b-secret"), "", 200},
+		"correcto":      {"/hooks/stack/a", bearer("a-secret"), `{"tag":"1.2"}`, 200},
+		"interfaz":      {"/api/state", nil, "", 404},
+	} {
+		if w := do(h, "POST", c.path, c.body, c.hdr); w.Code != c.code {
+			t.Errorf("%s: %d %s", name, w.Code, w.Body)
+		}
+	}
+	st := f.Engine.Store.Snapshot()
+	id := st.Last("a", func(*model.Deployment) bool { return true })
+	if id.Tag != "1.2" || id.Trigger != "ci" {
+		t.Fatalf("%+v", id)
+	}
+
+	body := `{"ref":"refs/heads/main"}`
+	mac := hmac.New(sha256.New, []byte("repo-secret"))
+	mac.Write([]byte(body))
+	sig := map[string]string{"X-GitHub-Event": "push", "X-Hub-Signature-256": "sha256=" + hex.EncodeToString(mac.Sum(nil))}
+	if w := do(h, "POST", "/hooks/repo/r1", body+" ", sig); w.Code != 401 {
+		t.Errorf("firma alterada: %d", w.Code)
+	}
+	f.Commit(map[string]string{"b/n": "1"})
+	if w := do(h, "POST", "/hooks/repo/r1", body, sig); w.Code != 200 {
+		t.Errorf("firma correcta: %d", w.Code)
+	}
+	for range 50 {
+		if q := queued(f); len(q) == 2 && q[1] == "b:git:" {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("el push no encoló b: %v", queued(f))
+}

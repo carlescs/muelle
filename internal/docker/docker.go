@@ -1,29 +1,33 @@
-package main
+// Package docker maneja Docker y Compose con el programa docker.
+package docker
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/carlescs/muelle/internal/command"
 )
 
-type Docker struct{ dir string }
+// Client ejecuta el programa docker con dir como carpeta de datos.
+type Client struct{ dir string }
 
-func (d *Docker) cmd(ctx context.Context, args ...string) *exec.Cmd {
+func New(dir string) *Client { return &Client{dir: dir} }
+
+func (d *Client) cmd(ctx context.Context, args ...string) *exec.Cmd {
 	c := exec.CommandContext(ctx, "docker", args...)
 	c.WaitDelay = 5 * time.Second
-	c.Env = append(baseEnv(d.dir), "DOCKER_CLI_HINTS=false", "COMPOSE_MENU=false")
+	c.Env = append(command.Env(d.dir), "DOCKER_CLI_HINTS=false", "COMPOSE_MENU=false")
 	return c
 }
 
-func (d *Docker) output(ctx context.Context, args ...string) ([]byte, error) {
+func (d *Client) output(ctx context.Context, args ...string) ([]byte, error) {
 	var out, errb bytes.Buffer
 	c := d.cmd(ctx, args...)
 	c.Stdout, c.Stderr = &out, &errb
@@ -33,80 +37,7 @@ func (d *Docker) output(ctx context.Context, args ...string) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// Compose es una invocación sobre un stack ya extraído a disco.
-type Compose struct {
-	d        *Docker
-	project  string
-	file     string // ruta absoluta
-	override string // opcional: ver Engine.override
-	env      []string
-	log      io.Writer
-}
-
-func (c Compose) args(args ...string) []string {
-	full := []string{"compose", "--ansi", "never", "--progress", "plain", "-p", c.project,
-		"--project-directory", filepath.Dir(c.file), "-f", c.file}
-	if c.override != "" {
-		full = append(full, "-f", c.override)
-	}
-	return append(full, args...)
-}
-
-type composeConfig struct {
-	Services map[string]struct {
-		Build   any
-		Volumes []struct{ Type, Source string }
-		Configs []struct{ Source string }
-		Secrets []struct{ Source string }
-	}
-	Configs map[string]struct{ File string }
-	Secrets map[string]struct{ File string }
-}
-
-// config devuelve el compose ya resuelto. Contiene secretos: no debe registrarse.
-func (c Compose) config(ctx context.Context) (cfg composeConfig, err error) {
-	cmd := c.d.cmd(ctx, c.args("config", "--format", "json")...)
-	cmd.Env = append(cmd.Env, c.env...)
-	b, err := cmd.Output()
-	if err != nil {
-		return cfg, fmt.Errorf("docker compose config: %w", err)
-	}
-	return cfg, json.Unmarshal(b, &cfg)
-}
-
-// mounted devuelve las rutas del host que cada servicio monta desde ficheros.
-func (cfg composeConfig) mounted() map[string][]string {
-	out := map[string][]string{}
-	for name, s := range cfg.Services {
-		for _, v := range s.Volumes {
-			if v.Type == "bind" {
-				out[name] = append(out[name], v.Source)
-			}
-		}
-		for _, x := range s.Configs {
-			out[name] = append(out[name], cfg.Configs[x.Source].File)
-		}
-		for _, x := range s.Secrets {
-			out[name] = append(out[name], cfg.Secrets[x.Source].File)
-		}
-	}
-	return out
-}
-
-func (c Compose) run(ctx context.Context, args ...string) error {
-	fmt.Fprintf(c.log, "\n$ docker compose %s\n", strings.Join(args, " "))
-	cmd := c.d.cmd(ctx, c.args(args...)...)
-	cmd.Env = append(cmd.Env, c.env...)
-	cmd.Stdout, cmd.Stderr = c.log, c.log
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			return fmt.Errorf("docker compose %s superó el tiempo máximo", args[0])
-		}
-		return fmt.Errorf("docker compose %s falló (%w)", args[0], err)
-	}
-	return nil
-}
-
+// Container es el estado de un contenedor de un proyecto.
 type Container struct {
 	Name     string `json:"name"`
 	Service  string `json:"service"`
@@ -119,7 +50,8 @@ type Container struct {
 	imageID  string
 }
 
-func (d *Docker) containers(ctx context.Context, project string) ([]Container, error) {
+// Containers devuelve los contenedores de un proyecto de Compose.
+func (d *Client) Containers(ctx context.Context, project string) ([]Container, error) {
 	out, err := d.output(ctx, "ps", "-aq", "--no-trunc",
 		"--filter", "label=com.docker.compose.project="+project,
 		"--filter", "label=com.docker.compose.oneoff=False")
@@ -183,14 +115,14 @@ func (c Container) verdict() (ok bool, problem string) {
 	return true, ""
 }
 
-// waitHealthy espera a que todo esté en marcha y siga así durante `stable`.
+// WaitHealthy espera a que todo esté en marcha y siga así durante `stable`.
 // `compose up --wait` no sirve: falla con contenedores de un solo uso.
-func (d *Docker) waitHealthy(ctx context.Context, project string, timeout, stable time.Duration) error {
+func (d *Client) WaitHealthy(ctx context.Context, project string, timeout, stable time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	var okSince time.Time
 	var restarts int
 	for {
-		cs, err := d.containers(ctx, project)
+		cs, err := d.Containers(ctx, project)
 		if err != nil {
 			return err
 		}
@@ -231,9 +163,9 @@ func (d *Docker) waitHealthy(ctx context.Context, project string, timeout, stabl
 // descartaría la anterior y no habría a qué volver.
 const localPrefix = "muelle.local/"
 
-// pinned devuelve, por servicio, una referencia inmutable a la imagen en uso.
-func (d *Docker) pinned(ctx context.Context, project string, cfg composeConfig, id int) (map[string]string, error) {
-	cs, err := d.containers(ctx, project)
+// Pinned devuelve, por servicio, una referencia inmutable a la imagen en uso.
+func (d *Client) Pinned(ctx context.Context, project string, cfg Config, id int) (map[string]string, error) {
+	cs, err := d.Containers(ctx, project)
 	if err != nil {
 		return nil, err
 	}
@@ -267,8 +199,8 @@ func (d *Docker) pinned(ctx context.Context, project string, cfg composeConfig, 
 	return out, nil
 }
 
-// cleanLocal borra las etiquetas propias de este stack que ya no usa ningún despliegue.
-func (d *Docker) cleanLocal(ctx context.Context, project string, used map[string]bool) {
+// CleanLocal borra las etiquetas propias de este stack que ya no usa ningún despliegue.
+func (d *Client) CleanLocal(ctx context.Context, project string, used map[string]bool) {
 	out, err := d.output(ctx, "images", "--filter", "reference="+localPrefix+project+"/*", "--format", "{{.Repository}}:{{.Tag}}")
 	if err != nil {
 		return
@@ -290,7 +222,8 @@ func imageRepo(ref string) string {
 	return strings.TrimPrefix(ref, "library/")
 }
 
-func (d *Docker) projects(ctx context.Context) map[string]bool {
+// Projects devuelve los proyectos de Compose que tienen contenedores.
+func (d *Client) Projects(ctx context.Context) map[string]bool {
 	out, err := d.output(ctx, "ps", "-a", "--format", `{{.Label "com.docker.compose.project"}}`)
 	set := map[string]bool{}
 	if err == nil {
@@ -301,9 +234,9 @@ func (d *Docker) projects(ctx context.Context) map[string]bool {
 	return set
 }
 
-// mountWarning comprueba que la carpeta de datos tenga la misma ruta dentro y fuera
+// MountWarning comprueba que la carpeta de datos tenga la misma ruta dentro y fuera
 // del contenedor; si no, los volúmenes relativos apuntarían a carpetas equivocadas del NAS.
-func (d *Docker) mountWarning(ctx context.Context) string {
+func (d *Client) MountWarning(ctx context.Context) string {
 	if _, err := os.Stat("/.dockerenv"); err != nil {
 		return ""
 	}
@@ -320,4 +253,13 @@ func (d *Docker) mountWarning(ctx context.Context) string {
 		}
 	}
 	return fmt.Sprintf("%s debe montarse con la misma ruta en el NAS y en el contenedor (%s:%s). Si no, los volúmenes relativos de los stacks apuntarán a carpetas equivocadas.", d.dir, d.dir, d.dir)
+}
+
+// Logs devuelve las últimas líneas de los contenedores de un proyecto.
+func (d *Client) Logs(ctx context.Context, project string) (string, error) {
+	out, err := d.cmd(ctx, "compose", "-p", project, "logs", "--no-color", "--tail", "200").CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("docker compose logs: %s", strings.TrimSpace(string(out)))
+	}
+	return string(out), nil
 }
