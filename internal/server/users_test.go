@@ -8,7 +8,11 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/carlescs/muelle/internal/auth"
+	"github.com/carlescs/muelle/internal/deploy"
 	"github.com/carlescs/muelle/internal/model"
+	"github.com/carlescs/muelle/internal/server"
+	"github.com/carlescs/muelle/internal/store"
 	"github.com/carlescs/muelle/internal/testkit"
 )
 
@@ -106,7 +110,6 @@ func TestSessionsAndPasswords(t *testing.T) {
 	again := login(t, h, "admin", pw)
 	expect(t, h, again, "POST", "/api/logout", "", 200)
 	expect(t, h, again, "GET", "/api/me", "", 401)
-	testkit.Must(t, f.Users.Bootstrap(context.Background(), "")) // con usuarios ya no hace falta contraseña
 }
 
 func TestLoginLimit(t *testing.T) {
@@ -127,4 +130,68 @@ func TestLoginLimit(t *testing.T) {
 	if codes[401] != 10 || codes[429] != 5 {
 		t.Fatalf("%v", codes)
 	}
+}
+
+func TestSetup(t *testing.T) {
+	db := testkit.DB(t)
+	ctx := context.Background()
+	st, err := store.Open(ctx, t.TempDir(), db)
+	testkit.Must(t, err)
+	users := auth.New(db)
+	h := server.New(ctx, &deploy.Engine{Store: st}, users).UI()
+	body := func(initial, name, pw string) string {
+		return fmt.Sprintf(`{"initial":%q,"username":%q,"password":%q}`, initial, name, pw)
+	}
+	good := body(testkit.SetupPassword, "Carles", testkit.Password)
+
+	// Sin preparar, ni siquiera una contraseña vacía sirve.
+	expect(t, h, nil, "POST", "/api/setup", body("", "carles", testkit.Password), 400)
+	if users.PrepareSetup(ctx, "corta") == nil {
+		t.Error("acepta una contraseña inicial corta")
+	}
+	testkit.Must(t, users.PrepareSetup(ctx, testkit.SetupPassword))
+	if b := expect(t, h, nil, "GET", "/api/setup/status", "", 200); !strings.Contains(b, "true") {
+		t.Error(b)
+	}
+	expect(t, h, nil, "POST", "/api/setup", body("otra-cosa-larga", "carles", testkit.Password), 400)
+	expect(t, h, nil, "POST", "/api/setup", body(testkit.SetupPassword, "carles", "corta"), 400)
+	expect(t, h, nil, "POST", "/api/setup", body(testkit.SetupPassword, "carles", testkit.SetupPassword), 400)
+	expect(t, h, map[string]string{"Sec-Fetch-Site": "cross-site"}, "POST", "/api/setup", good, 403)
+
+	// Varias peticiones a la vez: solo una crea el administrador.
+	codes := make(chan int, 5)
+	for range cap(codes) {
+		go func() { codes <- do(h, "POST", "/api/setup", good, nil).Code }()
+	}
+	ok := 0
+	for range cap(codes) {
+		if <-codes == 200 {
+			ok++
+		}
+	}
+	if ok != 1 {
+		t.Errorf("%d peticiones crearon un administrador", ok)
+	}
+	expect(t, h, nil, "POST", "/api/setup", body(testkit.SetupPassword, "intruso", testkit.Password), 400)
+	if b := expect(t, h, nil, "GET", "/api/setup/status", "", 200); !strings.Contains(b, "false") {
+		t.Error(b)
+	}
+	if b := expect(t, h, login(t, h, "carles", testkit.Password), "GET", "/api/me", "", 200); !strings.Contains(b, `"admin"`) {
+		t.Error(b)
+	}
+	testkit.Must(t, users.PrepareSetup(ctx, "corta")) // con usuarios ya no se mira
+}
+
+func TestSetupLimit(t *testing.T) {
+	db := testkit.DB(t)
+	ctx := context.Background()
+	st, err := store.Open(ctx, t.TempDir(), db)
+	testkit.Must(t, err)
+	users := auth.New(db)
+	testkit.Must(t, users.PrepareSetup(ctx, testkit.SetupPassword))
+	h := server.New(ctx, &deploy.Engine{Store: st}, users).UI()
+	for range 10 {
+		expect(t, h, nil, "POST", "/api/setup", `{"initial":"no"}`, 400)
+	}
+	expect(t, h, nil, "POST", "/api/setup", `{"initial":"no"}`, 429)
 }

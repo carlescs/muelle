@@ -39,8 +39,30 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	setSession(w, r, token)
+	return nil, nil
+}
+
+func setSession(w http.ResponseWriter, r *http.Request, token string) {
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: token, Path: "/", HttpOnly: true,
 		Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https", SameSite: http.SameSiteStrictMode, MaxAge: int(auth.SessionTTL.Seconds())})
+}
+
+func (s *Server) setupStatus(_ http.ResponseWriter, r *http.Request) (any, error) {
+	needed, err := s.users.SetupNeeded(r.Context())
+	return map[string]bool{"needed": needed}, err
+}
+
+func (s *Server) setup(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct{ Initial, Username, Password string }
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	token, err := s.users.Setup(r.Context(), in.Initial, in.Username, in.Password)
+	if err != nil {
+		return nil, err
+	}
+	setSession(w, r, token)
 	return nil, nil
 }
 

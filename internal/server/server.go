@@ -89,6 +89,8 @@ func (s *Server) UI() http.Handler {
 	mux.HandleFunc("GET /healthz", healthz)
 	mux.Handle("GET /", http.FileServerFS(static))
 	mux.HandleFunc("POST /api/login", api(s.login))
+	mux.HandleFunc("GET /api/setup/status", api(s.setupStatus))
+	mux.HandleFunc("POST /api/setup", api(s.setup))
 	handle := func(pattern string, min auth.Role, h handler) {
 		mux.HandleFunc(pattern, api(func(w http.ResponseWriter, r *http.Request) (any, error) {
 			u, err := s.currentUser(r)

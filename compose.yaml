@@ -8,7 +8,8 @@ services:
       db:
         condition: service_healthy
     environment:
-      # Contraseña inicial del usuario admin. Después de crearlo ya no se usa.
+      # La pide el asistente para crear el primer usuario; después ya no se usa.
+      # Vacía: Muelle genera una y la escribe en su registro.
       MUELLE_PASSWORD: ${MUELLE_PASSWORD:-}
       PGHOST: db
       PGDATABASE: muelle

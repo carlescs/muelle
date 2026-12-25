@@ -21,7 +21,7 @@ sudo mkdir -p /volume1/docker/muelle/data /volume1/docker/muelle/db
 cd /volume1/docker/muelle/app && cp .env.example .env && chmod 600 .env
 ```
 
-Pon en `.env` una `MUELLE_PASSWORD` de al menos 12 caracteres y una `MUELLE_DB_PASSWORD`, e inicia sesión en ghcr.io. Mientras el paquete sea privado, hace falta un token *classic* de GitHub con permiso `read:packages`, que se usa como contraseña:
+Pon en `.env` una `MUELLE_DB_PASSWORD` y una `MUELLE_PASSWORD` de al menos 12 caracteres (la contraseña inicial), e inicia sesión en ghcr.io. Mientras el paquete sea privado, hace falta un token *classic* de GitHub con permiso `read:packages`, que se usa como contraseña:
 
 ```bash
 sudo docker login ghcr.io -u carlescs
@@ -31,7 +31,17 @@ sudo docker login ghcr.io -u carlescs
 sudo docker compose up -d
 ```
 
-La web queda en `http://<ip-del-nas>:8085`. Entra con el usuario `admin` y la contraseña de `MUELLE_PASSWORD`.
+La web queda en `http://<ip-del-nas>:8085`. La primera vez se abre un asistente que:
+
+1. pide la contraseña inicial y crea tu usuario administrador,
+2. conecta tu repositorio Git,
+3. te deja elegir los stacks, sin desplegar nada.
+
+Los pasos 2 y 3 se pueden dejar para más tarde. Si no pones `MUELLE_PASSWORD`, Muelle genera una contraseña inicial en cada arranque mientras no haya usuarios:
+
+```bash
+sudo docker logs muelle
+```
 
 ## Usuarios
 
@@ -41,7 +51,7 @@ La web queda en `http://<ip-del-nas>:8085`. Entra con el usuario `admin` y la co
 | Operador | Además, desplegar, volver atrás, simular y leer los logs de los contenedores |
 | Administrador | Además, gestionar stacks, variables, secretos, repositorios y usuarios |
 
-`MUELLE_PASSWORD` solo sirve para crear `admin` la primera vez; después, cada uno cambia su contraseña en su cuenta. Si pierdes la de un administrador, esto genera una nueva:
+Cada uno cambia su contraseña en su cuenta. Si pierdes la de un administrador, esto genera una nueva (cambia `admin` por su nombre de usuario):
 
 ```bash
 sudo docker exec muelle muelle reset-password admin
@@ -116,7 +126,7 @@ El tag llega al compose en la variable que elijas en el stack (`LYDIUS_VERSION`,
 
 | Variable | Por defecto | |
 | --- | --- | --- |
-| `MUELLE_PASSWORD` | | Contraseña inicial de `admin`. Obligatoria solo en el primer arranque |
+| `MUELLE_PASSWORD` | | Contraseña inicial que pide el asistente. Vacía: se genera y se escribe en el registro |
 | `PGHOST`, `PGUSER`, `PGPASSWORD`, `PGDATABASE` | | Conexión con PostgreSQL. `MUELLE_DATABASE_URL` tiene prioridad |
 | `MUELLE_DATA_DIR` | `/volume1/docker/muelle` | El `compose.yaml` pone `/volume1/docker/muelle/data`. Debe montarse con la misma ruta dentro y fuera |
 | `MUELLE_POLL_INTERVAL` | `2m` | Mínimo `10s` |

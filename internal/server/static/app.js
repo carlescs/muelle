@@ -60,14 +60,56 @@ let me = null;
 const ROLES = { viewer: 'Lector', operator: 'Operador', admin: 'Administrador' };
 const can = role => { const o = ['viewer', 'operator', 'admin']; return o.indexOf(me?.role) >= o.indexOf(role); };
 
-function showLogin() {
-  clearTimeout(timer); view++; me = null; bar.hidden = true;
+async function showLogin() {
+  clearTimeout(timer); const v = ++view; me = null; bar.hidden = true;
+  const { needed } = await call('GET', '/setup/status').catch(() => ({}));
+  if (v !== view) return;
+  if (needed) return setupUser();
   const user = h('input', { name: 'username', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', required: true });
   const pw = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true });
   show(h('div', { cls: 'login' }, h('h1', {}, 'Muelle'),
     h('form', { onsubmit: act(async () => { await call('POST', '/login', { username: user.value, password: pw.value }); route(); }) },
       h('label', {}, 'Usuario', user), h('label', {}, 'Contraseña', pw), h('button', { cls: 'primary' }, 'Entrar'))));
   user.focus();
+}
+
+// ---- Asistente inicial ----
+const setupHead = (n, title, text) => h('div', { cls: 'setup-head' }, h('p', { cls: 'muted' }, `Configuración inicial · paso ${n} de 3`), h('h1', {}, title), h('p', { cls: 'muted' }, text));
+
+function setupUser() {
+  const initial = h('input', { type: 'password', name: 'initial', required: true, autocomplete: 'off' });
+  const user = h('input', { name: 'username', value: 'admin', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', required: true });
+  const pw = h('input', { type: 'password', name: 'password', autocomplete: 'new-password', minlength: '12', required: true });
+  const again = h('input', { type: 'password', name: 'again', autocomplete: 'new-password', required: true });
+  show(h('div', { cls: 'setup narrow' }, setupHead(1, 'Crea tu usuario', 'Será el administrador de Muelle. Después podrás añadir más usuarios.'),
+    h('form', { onsubmit: act(async () => {
+      if (pw.value !== again.value) throw new Error('Las dos contraseñas no coinciden');
+      await call('POST', '/setup', { initial: initial.value, username: user.value, password: pw.value });
+      if (location.hash === '#/setup/repo') route(); else location.hash = '#/setup/repo';
+    }) },
+      h('label', {}, 'Contraseña inicial', h('small', {}, 'La que pusiste en MUELLE_PASSWORD. Si la dejaste vacía, está en el registro del contenedor: docker logs muelle'), initial),
+      h('label', {}, 'Usuario', user),
+      h('label', {}, 'Contraseña nueva', h('small', {}, 'Al menos 12 caracteres y distinta de la inicial.'), pw),
+      h('label', {}, 'Repite la contraseña', again),
+      h('button', { cls: 'primary' }, 'Crear usuario'))));
+  initial.focus();
+}
+
+async function setupView(v, step, id) {
+  if (!can('admin')) { location.hash = '#/'; return; }
+  const skip = text => h('a', { href: '#/' }, text);
+  if (step === 'stacks') {
+    const { repos } = await call('GET', '/state');
+    const repo = repos.find(r => r.id === id);
+    if (!repo) { location.hash = '#/setup/repo'; return; }
+    const picker = await stackPicker(repo);
+    if (v !== view) return;
+    show(h('div', { cls: 'setup' }, setupHead(3, 'Elige los stacks', 'Añadirlos no despliega nada ni toca los contenedores que ya tengas.'),
+      h('div', { cls: 'panel' }, picker), h('p', {}, skip('Elegirlos más tarde'))));
+    return;
+  }
+  show(h('div', { cls: 'setup' }, setupHead(2, 'Conecta tu repositorio', 'El repositorio Git que contiene tus ficheros compose.'),
+    repoForm(newID => { location.hash = '#/setup/stacks/' + newID; }, 'Continuar'), h('p', {}, skip('Hacerlo más tarde'))));
 }
 
 async function deploy(name, body = {}) {
@@ -226,37 +268,43 @@ async function copy(text) {
 }
 
 // ---- Repositorios ----
-async function reposView(v) {
-  const { repos } = await call('GET', '/state');
-  if (v !== view) return;
+function repoForm(done, label) {
   const url = h('input', { type: 'url', required: true, placeholder: 'https://github.com/usuario/stacks' });
   const branch = h('input', { value: 'main', required: true });
   const token = h('input', { type: 'password', autocomplete: 'off' });
+  return h('form', { onsubmit: act(async () => {
+    const { id } = await call('POST', '/repos', { url: url.value, branch: branch.value, token: token.value }); done(id);
+  }) },
+    h('div', { cls: 'fields' }, h('label', {}, 'URL', url), h('label', {}, 'Rama', branch)),
+    h('label', {}, 'Token de acceso', h('small', {}, 'Solo para repositorios privados. En GitHub, un token «fine-grained» con permiso Contents de solo lectura.'), token),
+    h('button', { cls: 'primary' }, label));
+}
+
+async function reposView(v) {
+  const { repos } = await call('GET', '/state');
+  if (v !== view) return;
   show(h('div', { cls: 'head' }, h('h1', {}, 'Repositorios')),
     ...repos.map(repoPanel),
     h('h2', {}, 'Añadir repositorio'),
-    h('form', { onsubmit: act(async () => {
-      await call('POST', '/repos', { url: url.value, branch: branch.value, token: token.value }); toast('Repositorio añadido'); route();
-    }) },
-      h('div', { cls: 'fields' }, h('label', {}, 'URL', url), h('label', {}, 'Rama', branch)),
-      h('label', {}, 'Token de acceso', h('small', {}, 'Solo para repositorios privados. En GitHub, un token «fine-grained» con permiso Contents de solo lectura.'), token),
-      h('button', { cls: 'primary' }, 'Añadir')));
+    repoForm(() => { toast('Repositorio añadido'); route(); }, 'Añadir'));
+}
+
+async function stackPicker(r) {
+  const list = await call('GET', `/repos/${r.id}/scan`);
+  const rows = list.map(f => ({ f, on: h('input', { type: 'checkbox', disabled: f.added, checked: f.added, 'aria-label': f.file }), name: h('input', { value: f.name, disabled: f.added, 'aria-label': 'Nombre de ' + f.file }) }));
+  return h('div', {}, h('p', { cls: 'help' }, 'El nombre es el proyecto de Docker Compose. Si el stack ya funciona en el NAS, debe coincidir con el que tiene allí: con otro nombre, los contenedores chocarían y los volúmenes con nombre empezarían vacíos.'),
+    ...rows.map(({ f, on, name }) => h('div', { cls: 'scan' }, on, h('div', {}, h('span', { cls: 'mono' }, f.file),
+      h('small', { cls: 'muted' }, f.added ? ' ya añadido' : f.running ? ' ya funciona en el NAS' : '')), name)),
+    list.length ? h('button', { cls: 'primary', onclick: act(async () => {
+      const stacks = rows.filter(x => x.on.checked && !x.f.added).map(x => ({ file: x.f.file, name: x.name.value.trim() }));
+      if (!stacks.length) throw new Error('Marca al menos un stack');
+      await call('POST', '/stacks', { repoId: r.id, stacks }); location.hash = '#/';
+    }) }, 'Añadir los marcados') : h('p', {}, 'No hay ningún compose.yaml ni docker-compose.yml en esta rama.'));
 }
 
 function repoPanel(r) {
   const found = h('div');
-  const scan = async () => {
-    const list = await call('GET', `/repos/${r.id}/scan`);
-    const rows = list.map(f => ({ f, on: h('input', { type: 'checkbox', disabled: f.added, checked: f.added, 'aria-label': f.file }), name: h('input', { value: f.name, disabled: f.added, 'aria-label': 'Nombre de ' + f.file }) }));
-    found.replaceChildren(h('p', { cls: 'help' }, 'El nombre es el proyecto de Docker Compose. Si el stack ya funciona en el NAS, debe coincidir con el que tiene allí: con otro nombre, los contenedores chocarían y los volúmenes con nombre empezarían vacíos.'),
-      ...rows.map(({ f, on, name }) => h('div', { cls: 'scan' }, on, h('div', {}, h('span', { cls: 'mono' }, f.file),
-        h('small', { cls: 'muted' }, f.added ? ' ya añadido' : f.running ? ' ya funciona en el NAS' : '')), name)),
-      list.length ? h('button', { cls: 'primary', onclick: act(async () => {
-        const stacks = rows.filter(x => x.on.checked && !x.f.added).map(x => ({ file: x.f.file, name: x.name.value.trim() }));
-        if (!stacks.length) throw new Error('Marca al menos un stack');
-        await call('POST', '/stacks', { repoId: r.id, stacks }); location.hash = '#/';
-      }) }, 'Añadir los marcados') : h('p', {}, 'No hay ningún compose.yaml ni docker-compose.yml en esta rama.'));
-  };
+  const scan = async () => found.replaceChildren(await stackPicker(r));
   return h('div', { cls: 'panel' },
     h('div', { cls: 'head' }, h('div', { cls: 'grow' }, h('strong', { cls: 'mono' }, r.url),
       h('small', { cls: 'help' }, `Rama ${r.branch} · ${r.head.slice(0, 7)} · comprobado ${ago(r.lastCheck)}`)),
@@ -334,7 +382,7 @@ async function accountView() {
 // ---- Rutas ----
 async function route() {
   clearTimeout(timer);
-  const v = ++view, [, page = '', arg] = location.hash.split('/');
+  const v = ++view, [, page = '', arg] = location.hash.split('/'), id = location.hash.split('/')[3];
   try {
     me ??= await call('GET', '/me');
     if (v !== view) return;
@@ -344,8 +392,8 @@ async function route() {
       a.hidden = a.classList.contains('admin') && !can('admin');
       a.toggleAttribute('aria-current', a.hash === '#/' + (page === 'stack' ? '' : page));
     }
-    const fn = page === 'stack' && arg ? stackView : page === 'repos' ? reposView : page === 'users' ? usersView : page === 'account' ? accountView : stacksView;
-    await fn(v, arg);
+    const fn = page === 'stack' && arg ? stackView : page === 'repos' ? reposView : page === 'users' ? usersView : page === 'account' ? accountView : page === 'setup' ? setupView : stacksView;
+    await fn(v, arg, id);
   } catch (e) { if (v === view) show(h('div', { cls: 'notice bad' }, e.message)); }
 }
 document.getElementById('logout').onclick = async () => { await call('POST', '/logout').catch(() => {}); showLogin(); };

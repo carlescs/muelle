@@ -23,8 +23,9 @@ import (
 )
 
 const (
-	Password = "contraseña-larga" // del usuario admin
-	Sleeper  = "services:\n  app:\n    image: busybox\n    command: sleep 600\n"
+	Password      = "contraseña-larga" // del usuario admin
+	SetupPassword = "clave-inicial-1"
+	Sleeper       = "services:\n  app:\n    image: busybox\n    command: sleep 600\n"
 )
 
 func Must(t *testing.T, err error) {
@@ -151,7 +152,9 @@ func New(t *testing.T, files map[string]string, stacks ...string) *Fixture {
 	f.Engine = deploy.New(st, git.New(dir, "file"), docker.New(dir))
 	f.Engine.HealthTimeout, f.Engine.Stable = 8*time.Second, 2*time.Second
 	f.Users = auth.New(f.DB)
-	Must(t, f.Users.Bootstrap(ctx, Password))
+	Must(t, f.Users.PrepareSetup(ctx, SetupPassword))
+	_, err = f.Users.Setup(ctx, SetupPassword, "admin", Password)
+	Must(t, err)
 	repo := f.Repo()
 	repo.Head, err = f.Engine.Git.Fetch(ctx, repo, "")
 	Must(t, err)

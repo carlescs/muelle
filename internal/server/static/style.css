@@ -88,3 +88,7 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
   .fields { grid-template-columns: 1fr; }
 }
 .log { grid-column: 1 / -1; }
+.setup { max-width: 720px; margin: 0 auto; }
+.setup.narrow { max-width: 440px; margin-top: 6vh; }
+.setup-head { margin-bottom: 20px; }
+.setup-head p { margin: 4px 0; }

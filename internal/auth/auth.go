@@ -67,7 +67,9 @@ type Service struct {
 	db       *pgxpool.Pool
 	mu       sync.Mutex
 	failures []failure
-	hashing  sync.Mutex // argon2 usa 19 MB: de uno en uno para no ahogar el NAS
+	// setupPassword protege el asistente; vacía si ya hay usuarios al arrancar
+	setupPassword string
+	hashing       sync.Mutex // argon2 usa 19 MB: de uno en uno para no ahogar el NAS
 }
 
 // New usa las tablas users y sessions de db, que crea el paquete store.
@@ -117,20 +119,82 @@ func checkPassword(p string) error {
 	return nil
 }
 
-// Bootstrap crea el usuario admin la primera vez.
-func (u *Service) Bootstrap(ctx context.Context, password string) error {
-	var n int
-	if err := u.db.QueryRow(ctx, `SELECT count(*) FROM users`).Scan(&n); err != nil || n > 0 {
+// setupKey cuenta los fallos de la contraseña inicial. No puede ser un nombre de usuario.
+const setupKey = "contraseña inicial"
+
+var errSetupDone = model.Invalid("Muelle ya está configurado. Inicia sesión.")
+
+// PrepareSetup deja listo el asistente si aún no hay usuarios. Quien lo use tendrá que
+// dar la contraseña inicial: sin ella, cualquiera que llegara antes a la web se haría
+// con el NAS. Si password está vacía se genera una y se escribe en el registro.
+func (u *Service) PrepareSetup(ctx context.Context, password string) error {
+	needed, err := u.SetupNeeded(ctx)
+	if err != nil || !needed {
 		return err
 	}
-	if checkPassword(password) != nil {
-		return errors.New("MUELLE_PASSWORD debe tener al menos 12 caracteres: es la contraseña inicial del usuario admin")
+	if password == "" {
+		password = RandomHex(12)
+		log.Printf("Muelle no tiene usuarios. Abre la web y usa esta contraseña inicial: %s", password)
+	} else if checkPassword(password) != nil {
+		return errors.New("MUELLE_PASSWORD debe tener al menos 12 caracteres, o estar vacía para que Muelle genere una")
+	} else {
+		log.Print("Muelle no tiene usuarios. Abre la web y usa la contraseña inicial de MUELLE_PASSWORD")
 	}
-	_, err := u.db.Exec(ctx, `INSERT INTO users (username, password_hash, role) VALUES ('admin', $1, 'admin')`, u.hash(password))
-	if err == nil {
-		log.Print("creado el usuario admin con la contraseña de MUELLE_PASSWORD")
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.setupPassword = password
+	return nil
+}
+
+// SetupNeeded indica si falta crear el primer usuario.
+func (u *Service) SetupNeeded(ctx context.Context) (bool, error) {
+	var exists bool
+	err := u.db.QueryRow(ctx, `SELECT EXISTS (SELECT FROM users)`).Scan(&exists)
+	return !exists, err
+}
+
+// Setup crea el primer administrador y abre su sesión. Solo funciona mientras no haya usuarios.
+func (u *Service) Setup(ctx context.Context, initial, username, password string) (string, error) {
+	if needed, err := u.SetupNeeded(ctx); err != nil {
+		return "", err
+	} else if !needed {
+		return "", errSetupDone
 	}
-	return err
+	if !u.attempt(setupKey) {
+		return "", errTooMany
+	}
+	u.mu.Lock()
+	want := u.setupPassword
+	u.mu.Unlock()
+	if want == "" || subtle.ConstantTimeCompare(tokenHash(initial), tokenHash(want)) != 1 {
+		return "", model.Invalid("La contraseña inicial no es correcta")
+	}
+	u.forget(setupKey)
+	username = normalize(username)
+	if !validUsername.MatchString(username) {
+		return "", errUsername
+	}
+	if err := checkPassword(password); err != nil {
+		return "", err
+	}
+	if password == initial {
+		return "", model.Invalid("Elige una contraseña distinta de la inicial")
+	}
+	hash := u.hash(password)
+	err := pgx.BeginFunc(ctx, u.db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `INSERT INTO users (username, password_hash, role) SELECT $1, $2, 'admin' WHERE NOT EXISTS (SELECT FROM users)`, username, hash)
+		if err == nil && tag.RowsAffected() == 0 {
+			return errSetupDone // otra petición simultánea se adelantó
+		}
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	return u.Login(ctx, username, password)
 }
 
 // Reset es la salida de emergencia desde la línea de comandos.
@@ -193,6 +257,7 @@ func scanUser(row pgx.CollectableRow) (*User, error) {
 var (
 	ErrNoSession   error = model.Error{Kind: model.KindUnauthorized, Message: "Inicia sesión"}
 	errCredentials error = model.Error{Kind: model.KindUnauthorized, Message: "Usuario o contraseña incorrectos"}
+	errUsername          = model.Invalid("Nombre no válido: usa hasta 32 letras sin acentos, números, puntos y guiones")
 	errTooMany     error = model.Error{Kind: model.KindTooManyRequests, Message: "Demasiados intentos. Espera un minuto."}
 )
 
@@ -289,7 +354,7 @@ func (u *Service) List(ctx context.Context) ([]*User, error) {
 func (u *Service) Add(ctx context.Context, username, password string, role Role) error {
 	username = normalize(username)
 	if !validUsername.MatchString(username) {
-		return model.Invalid("Nombre no válido: usa hasta 32 letras sin acentos, números, puntos y guiones")
+		return errUsername
 	}
 	if !role.Valid() {
 		return model.Invalid("Rol no válido")

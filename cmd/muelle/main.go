@@ -97,7 +97,7 @@ func serve() error {
 		return err
 	}
 	users := auth.New(db)
-	if err := users.Bootstrap(ctx, os.Getenv("MUELLE_PASSWORD")); err != nil {
+	if err := users.PrepareSetup(ctx, os.Getenv("MUELLE_PASSWORD")); err != nil {
 		return err
 	}
 	engine := deploy.New(st, git.New(dir, "http:https"), docker.New(dir))
