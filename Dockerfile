@@ -1,0 +1,15 @@
+FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS build
+ARG TARGETOS TARGETARCH
+WORKDIR /src
+COPY go.mod ./
+COPY *.go ./
+COPY web ./web
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /muelle .
+
+# El cliente 27 habla con el Docker antiguo de Container Manager (20.10 y 24).
+# Ya incluye git y Compose. No subas de versión sin comprobar la API mínima que admite.
+FROM docker:27-cli
+COPY --from=build /muelle /usr/local/bin/muelle
+EXPOSE 8080 8081
+HEALTHCHECK --interval=30s --timeout=5s CMD ["muelle", "healthcheck"]
+ENTRYPOINT ["muelle"]

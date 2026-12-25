@@ -1,0 +1,35 @@
+name: muelle
+services:
+  muelle:
+    build: .
+    image: muelle:local
+    container_name: muelle
+    restart: unless-stopped
+    environment:
+      MUELLE_PASSWORD: ${MUELLE_PASSWORD:?Define MUELLE_PASSWORD en .env, de al menos 12 caracteres}
+      MUELLE_DATA_DIR: ${VOLUME1_PATH:-/volume1}/docker/muelle/data
+      MUELLE_POLL_INTERVAL: ${MUELLE_POLL_INTERVAL:-2m}
+      TZ: ${TZ:-Europe/Madrid}
+    volumes:
+      # Equivale a dar root en el NAS a quien entre en Muelle.
+      - /var/run/docker.sock:/var/run/docker.sock
+      # La ruta debe ser la misma a ambos lados: Compose la usa para los volúmenes relativos.
+      - ${VOLUME1_PATH:-/volume1}/docker/muelle/data:${VOLUME1_PATH:-/volume1}/docker/muelle/data
+    ports:
+      - "${MUELLE_PORT:-8085}:8080" # interfaz, solo red local
+    networks:
+      - traefik-net
+    labels:
+      # Traefik publica solo los webhooks (8081), no la interfaz.
+      - "traefik.enable=${MUELLE_PUBLIC_HOOKS:-false}"
+      - "traefik.docker.network=traefik-net"
+      - "traefik.http.services.muelle-hooks.loadbalancer.server.port=8081"
+      - "traefik.http.routers.muelle-hooks.rule=Host(`${MUELLE_HOOKS_HOST:-muelle.invalid}`)"
+      - "traefik.http.routers.muelle-hooks.entrypoints=websecure"
+      - "traefik.http.routers.muelle-hooks.service=muelle-hooks"
+      - "traefik.http.routers.muelle-hooks.tls.certresolver=myresolver"
+
+networks:
+  traefik-net:
+    external: true
+    name: traefik-net

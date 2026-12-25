@@ -1,0 +1,281 @@
+const app = document.getElementById('app'), bar = document.getElementById('bar'), toastEl = document.getElementById('toast');
+
+// h crea elementos sin pasar nunca por innerHTML: nombres, commits y logs son texto ajeno.
+function h(tag, props = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props ?? {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k in el && typeof v !== 'string') el[k] = v;
+    else el.setAttribute(k === 'cls' ? 'class' : k, v);
+  }
+  el.append(...kids.flat().filter(k => k != null && k !== false));
+  return el;
+}
+
+let toastTimer;
+function toast(msg) {
+  toastEl.textContent = msg; toastEl.classList.add('on');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.classList.remove('on'), 5000);
+}
+
+async function call(method, path, body) {
+  const res = await fetch('/api' + path, {
+    method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({ error: 'Respuesta no válida del servidor' }));
+  if (res.status === 401 && path !== '/login') { showLogin(); throw new Error('Inicia sesión'); }
+  if (!res.ok) throw new Error(data.error);
+  return data;
+}
+
+// act desactiva el botón mientras trabaja y muestra el error si lo hay.
+const act = fn => async ev => {
+  ev.preventDefault();
+  const b = ev.submitter ?? ev.currentTarget;
+  b.disabled = true;
+  try { await fn(ev); } catch (e) { toast(e.message); } finally { b.disabled = false; }
+};
+
+const STATUS = {
+  queued: ['En cola', 'busy'], running: ['Desplegando', 'busy'], success: ['Desplegado', 'ok'], failed: ['Falló', 'bad'],
+  interrupted: ['Interrumpido', 'warn'], superseded: ['Sustituido', 'none'],
+};
+const TRIGGER = { manual: 'Manual', git: 'Cambio en Git', ci: 'CI', rollback: 'Vuelta atrás' };
+const badge = (text, kind) => h('span', { cls: 'status ' + kind }, text);
+const statusOf = d => d ? badge(...STATUS[d.status]) : badge('Sin desplegar', 'none');
+const active = d => d && (d.status === 'queued' || d.status === 'running');
+const rtf = new Intl.RelativeTimeFormat('es', { numeric: 'auto' });
+function ago(t) {
+  const s = (new Date(t) - Date.now()) / 1000;
+  for (const [u, n] of [['day', 86400], ['hour', 3600], ['minute', 60]]) if (Math.abs(s) >= n) return rtf.format(Math.round(s / n), u);
+  return 'ahora mismo';
+}
+const version = d => [d.commit?.slice(0, 7), d.tag].filter(Boolean).join(' · ');
+
+let timer, view = 0; // view cambia al navegar y descarta respuestas de la vista anterior
+function show(...els) { app.replaceChildren(...els.filter(Boolean)); }
+
+function showLogin() {
+  clearTimeout(timer); view++; bar.hidden = true;
+  const pw = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true });
+  show(h('div', { cls: 'login' }, h('h1', {}, 'Muelle'),
+    h('form', { onsubmit: act(async () => { await call('POST', '/login', { password: pw.value }); route(); }) },
+      h('label', {}, 'Contraseña', pw), h('button', { cls: 'primary' }, 'Entrar'))));
+  pw.focus();
+}
+
+async function deploy(name, body = {}) {
+  await call('POST', `/stacks/${name}/deploy`, body);
+  if (location.hash === '#/stack/' + name) route(); else location.hash = '#/stack/' + name;
+}
+
+// ---- Lista de stacks ----
+async function stacksView(v) {
+  const { stacks, repos, warning } = await call('GET', '/state');
+  if (v !== view) return;
+  const busy = stacks.some(s => active(s.last));
+  show(
+    h('div', { cls: 'head' }, h('h1', { cls: 'grow' }, 'Stacks'),
+      repos.length > 0 && h('button', { onclick: act(async () => {
+        const rs = await Promise.allSettled(repos.map(r => call('POST', `/repos/${r.id}/check`)));
+        const bad = rs.find(r => r.status === 'rejected');
+        toast(bad ? bad.reason.message : 'Repositorios comprobados'); route();
+      }) }, 'Buscar cambios'),
+      h('a', { cls: 'button', href: '#/repos' }, 'Añadir stacks')),
+    warning && h('div', { cls: 'notice bad' }, warning),
+    ...repos.filter(r => r.lastError).map(r => h('div', { cls: 'notice' }, `${r.url}: ${r.lastError}`)),
+    stacks.length ? h('div', { cls: 'list' }, stacks.map(s => h('div', { cls: 'row stack' },
+      h('div', {}, h('a', { cls: 'name', href: '#/stack/' + s.name }, s.name),
+        h('small', {}, s.autoDeploy ? 'Automático desde Git' : 'Manual o CI')),
+      h('div', {}, statusOf(s.last)),
+      h('div', { cls: 'info' }, s.last ? [
+        h('div', { cls: 'clip', title: s.last.error || s.last.message }, s.last.error || s.last.message || '…'),
+        h('small', {}, [ago(s.last.finished ?? s.last.created), version(s.last), s.pending && 'cambios sin desplegar'].filter(Boolean).join(' · ')),
+      ] : h('small', {}, s.file)),
+      h('div', { cls: 'actions' }, h('button', { cls: s.pending ? 'primary' : '', disabled: active(s.last), onclick: act(() => deploy(s.name)) }, 'Desplegar')),
+    ))) : h('div', { cls: 'list empty' }, h('h2', {}, 'Todavía no hay stacks'),
+      h('p', { cls: 'muted' }, 'Añade un repositorio Git con ficheros compose y elige cuáles quieres gestionar desde aquí.'),
+      h('a', { cls: 'button', href: '#/repos' }, 'Añadir un repositorio')));
+  timer = setTimeout(() => refresh(stacksView, v), busy ? 2000 : 15000);
+}
+
+function refresh(fn, v) { if (v === view) fn(v).catch(() => { if (v === view) timer = setTimeout(() => refresh(fn, v), 5000); }); }
+
+// ---- Detalle de un stack ----
+async function stackView(v, name) {
+  const data = await call('GET', '/stacks/' + name);
+  if (v !== view) return;
+  const s = data.stack, live = h('div');
+  const out = h('div');
+  const env = h('textarea', { spellcheck: 'false', autocomplete: 'off', placeholder: 'POSTGRES_PASSWORD=…' }); env.value = s.env;
+  const tagVar = h('input', { value: s.tagVar, required: true, spellcheck: 'false' });
+  const auto = h('input', { type: 'checkbox', checked: s.autoDeploy });
+  const hookURL = `https://<host-de-webhooks>/hooks/stack/${name}`;
+  show(
+    h('div', { cls: 'head' },
+      h('div', { cls: 'grow' }, h('h1', {}, name), h('span', { cls: 'muted mono' }, s.file)),
+      h('button', { onclick: act(async () => {
+        out.replaceChildren(h('pre', {}, 'Simulando…'));
+        const r = await call('POST', `/stacks/${name}/preview`);
+        out.replaceChildren(h('p', { cls: 'help' }, 'Simulación: no se ha tocado ningún contenedor ni descargado ninguna imagen.'), h('pre', {}, r.output));
+      }) }, 'Simular'),
+      h('button', { onclick: act(async () => {
+        const r = await call('GET', `/stacks/${name}/logs`);
+        out.replaceChildren(h('pre', {}, r.output || 'Sin registros.')); out.firstChild.scrollTop = 1e9;
+      }) }, 'Ver logs'),
+      h('button', { cls: 'primary', onclick: act(() => deploy(name)) }, 'Desplegar')),
+    out, live,
+    h('h2', {}, 'Configuración'),
+    h('form', { onsubmit: act(async () => {
+      await call('PUT', '/stacks/' + name, { env: env.value, tagVar: tagVar.value, autoDeploy: auto.checked });
+      toast('Guardado. Las variables se aplican en el próximo despliegue.');
+    }) },
+      h('label', { cls: 'check' }, auto, h('span', {}, 'Desplegar al cambiar en Git',
+        h('small', {}, 'Solo si cambia algo dentro de la carpeta de este stack.'))),
+      h('label', {}, 'Variables de entorno', h('small', {}, 'Se añaden al .env del repositorio y tienen prioridad. Se guardan solo en el NAS.'), env),
+      h('label', {}, 'Variable del tag', h('small', {}, 'La que recibe la versión enviada por CI, por ejemplo LYDIUS_VERSION.'), tagVar),
+      h('button', { cls: 'primary' }, 'Guardar')),
+    h('details', { cls: 'panel' }, h('summary', {}, 'Desplegar desde CI'),
+      h('p', { cls: 'help' }, 'Guarda el secreto en tu CI como MUELLE_TOKEN. El tag es opcional.'),
+      h('pre', {}, `curl -fsS -X POST ${hookURL} \\\n  -H "Authorization: Bearer $MUELLE_TOKEN" \\\n  -d '{"tag":"1.2.3"}'`),
+      h('button', { onclick: act(async () => copy(s.hookSecret)) }, 'Copiar secreto')),
+    h('h2', {}, 'Quitar de Muelle'),
+    h('p', { cls: 'muted' }, 'Los contenedores, volúmenes y datos siguen como están.'),
+    h('button', { cls: 'danger', onclick: act(async () => {
+      if (!confirm(`¿Quitar ${name} de Muelle? Se pierde su historial y sus variables, pero los contenedores siguen funcionando.`)) return;
+      await call('DELETE', '/stacks/' + name); location.hash = '#/';
+    }) }, 'Quitar stack'));
+  liveView(v, name, live, data, {});
+}
+
+// liveView repinta solo lo que cambia, para no pisar lo que se esté escribiendo en el formulario.
+async function liveView(v, name, el, data, logs) {
+  if (v !== view) return;
+  try {
+    data ??= await call('GET', '/stacks/' + name);
+    const last = data.deployments[0];
+    logs.open ??= active(last) || last?.status === 'failed' ? last.id : null;
+    if (active(last) && !logs.seen?.has(last.id)) { logs.open = last.id; (logs.seen ??= new Set()).add(last.id); }
+    if (logs.open) await loadLog(logs);
+    if (v !== view) return;
+    paintLive(name, el, data, logs, async id => {
+      logs.open = logs.open === id ? 0 : id; if (logs.open) await loadLog(logs);
+      paintLive(name, el, data, logs, null);
+    });
+    timer = setTimeout(() => liveView(v, name, el, null, logs), active(last) ? 1000 : 10000);
+  } catch { if (v === view) timer = setTimeout(() => liveView(v, name, el, null, logs), 5000); }
+}
+
+async function loadLog(logs) {
+  const l = logs[logs.open] ??= { text: '', offset: 0 };
+  if (l.done) return;
+  const r = await call('GET', `/deployments/${logs.open}/log?offset=${l.offset}`);
+  l.text += r.text; l.offset = r.offset; l.done = !active(r) && r.text === '';
+}
+
+let toggleLog; // última función válida para abrir y cerrar registros
+function paintLive(name, el, data, logs, toggle) {
+  if (toggle) toggleLog = toggle;
+  const current = data.summary.current;
+  const old = el.querySelector('pre'), stick = !old || old.scrollTop + old.clientHeight > old.scrollHeight - 30, top = old?.scrollTop;
+  el.replaceChildren(
+    data.dockerError ? h('div', { cls: 'notice bad' }, data.dockerError) : '',
+    data.summary.pending ? h('div', { cls: 'notice' }, 'Hay cambios en Git que aún no se han desplegado.') : '',
+    h('h2', {}, 'Contenedores'),
+    data.containers?.length ? h('div', { cls: 'list' }, data.containers.map(c => h('div', { cls: 'row cont' },
+      h('strong', {}, c.name), containerStatus(c), h('span', { cls: 'mono muted info' }, c.image))))
+      : h('p', { cls: 'muted' }, 'No hay contenedores de este proyecto en el NAS.'),
+    h('h2', {}, 'Despliegues'),
+    data.deployments.length ? h('div', { cls: 'list' }, data.deployments.map(d => h('div', { cls: 'row deploy' },
+      h('span', { cls: 'muted' }, '#' + d.id), statusOf(d),
+      h('div', { cls: 'info' }, h('div', { cls: 'clip', title: d.message }, d.message || '…'),
+        h('small', {}, [TRIGGER[d.trigger] + (d.rollbackOf ? ` a #${d.rollbackOf}` : ''), version(d)].filter(Boolean).join(' · ')),
+        d.error && h('small', {}, d.error)),
+      h('small', {}, ago(d.finished ?? d.created)),
+      h('div', { cls: 'actions' },
+        d.status === 'success' && d.id !== current?.id && h('button', { onclick: act(async () => {
+          if (confirm(`¿Volver ${name} al despliegue #${d.id}? Se usan el compose y las imágenes de entonces. Los datos y las variables de Muelle no cambian.`)) await deploy(name, { rollbackOf: d.id });
+        }) }, 'Volver a este'),
+        d.started && h('button', { cls: 'quiet', 'aria-expanded': String(logs.open === d.id), onclick: act(() => toggleLog(d.id)) }, 'Registro')),
+      logs.open === d.id && logs[d.id] && logRow(logs[d.id].text))))
+      : h('p', { cls: 'muted' }, 'Aún no se ha desplegado con Muelle. Usa «Simular» para ver qué cambiaría.'));
+  const pre = el.querySelector('pre');
+  if (pre) pre.scrollTop = stick ? 1e9 : top;
+}
+const logRow = text => h('pre', { cls: 'log', tabindex: '0' }, text || 'Esperando…');
+
+function containerStatus(c) {
+  if (c.state === 'exited' && c.exitCode === 0) return badge('Terminado', 'none');
+  if (c.state !== 'running') return badge(c.state === 'restarting' ? 'Reiniciándose' : `Parado (${c.exitCode})`, 'bad');
+  if (c.health === 'unhealthy') return badge('No responde', 'bad');
+  if (c.health === 'starting') return badge('Arrancando', 'busy');
+  return badge(c.health ? 'Sano' : 'En marcha', 'ok');
+}
+
+async function copy(text) {
+  // El portapapeles solo existe con HTTPS; en la red local se muestra para copiarlo a mano.
+  if (navigator.clipboard) { await navigator.clipboard.writeText(text); toast('Copiado'); }
+  else prompt('Copia este valor:', text);
+}
+
+// ---- Repositorios ----
+async function reposView(v) {
+  const { repos } = await call('GET', '/state');
+  if (v !== view) return;
+  const url = h('input', { type: 'url', required: true, placeholder: 'https://github.com/usuario/stacks' });
+  const branch = h('input', { value: 'main', required: true });
+  const token = h('input', { type: 'password', autocomplete: 'off' });
+  show(h('div', { cls: 'head' }, h('h1', {}, 'Repositorios')),
+    ...repos.map(repoPanel),
+    h('h2', {}, 'Añadir repositorio'),
+    h('form', { onsubmit: act(async () => {
+      await call('POST', '/repos', { url: url.value, branch: branch.value, token: token.value }); toast('Repositorio añadido'); route();
+    }) },
+      h('div', { cls: 'fields' }, h('label', {}, 'URL', url), h('label', {}, 'Rama', branch)),
+      h('label', {}, 'Token de acceso', h('small', {}, 'Solo para repositorios privados. En GitHub, un token «fine-grained» con permiso Contents de solo lectura.'), token),
+      h('button', { cls: 'primary' }, 'Añadir')));
+}
+
+function repoPanel(r) {
+  const found = h('div');
+  const scan = async () => {
+    const list = await call('GET', `/repos/${r.id}/scan`);
+    const rows = list.map(f => ({ f, on: h('input', { type: 'checkbox', disabled: f.added, checked: f.added, 'aria-label': f.file }), name: h('input', { value: f.name, disabled: f.added, 'aria-label': 'Nombre de ' + f.file }) }));
+    found.replaceChildren(h('p', { cls: 'help' }, 'El nombre es el proyecto de Docker Compose. Si el stack ya funciona en el NAS, debe coincidir con el que tiene allí: con otro nombre, los contenedores chocarían y los volúmenes con nombre empezarían vacíos.'),
+      ...rows.map(({ f, on, name }) => h('div', { cls: 'scan' }, on, h('div', {}, h('span', { cls: 'mono' }, f.file),
+        h('small', { cls: 'muted' }, f.added ? ' ya añadido' : f.running ? ' ya funciona en el NAS' : '')), name)),
+      list.length ? h('button', { cls: 'primary', onclick: act(async () => {
+        const stacks = rows.filter(x => x.on.checked && !x.f.added).map(x => ({ file: x.f.file, name: x.name.value.trim() }));
+        if (!stacks.length) throw new Error('Marca al menos un stack');
+        await call('POST', '/stacks', { repoId: r.id, stacks }); location.hash = '#/';
+      }) }, 'Añadir los marcados') : h('p', {}, 'No hay ningún compose.yaml ni docker-compose.yml en esta rama.'));
+  };
+  return h('div', { cls: 'panel' },
+    h('div', { cls: 'head' }, h('div', { cls: 'grow' }, h('strong', { cls: 'mono' }, r.url),
+      h('small', { cls: 'help' }, `Rama ${r.branch} · ${r.head.slice(0, 7)} · comprobado ${ago(r.lastCheck)}`)),
+      h('button', { onclick: act(scan) }, 'Elegir stacks'),
+      h('button', { onclick: act(async () => {
+        const t = prompt('Nuevo token de acceso (vacío para quitarlo):'); if (t === null) return;
+        await call('PUT', '/repos/' + r.id, { token: t }); toast('Token actualizado'); route();
+      }) }, r.hasToken ? 'Cambiar token' : 'Añadir token'),
+      h('button', { cls: 'danger', onclick: act(async () => { if (confirm('¿Quitar este repositorio de Muelle?')) { await call('DELETE', '/repos/' + r.id); route(); } }) }, 'Quitar')),
+    r.lastError && h('div', { cls: 'notice bad' }, r.lastError), found,
+    h('details', {}, h('summary', {}, 'Webhook de GitHub (opcional)'),
+      h('p', { cls: 'help' }, 'Sin él, los cambios se detectan por sondeo. Para que sea inmediato, crea en GitHub un webhook con el evento «push», tipo application/json y estos datos:'),
+      h('pre', {}, `https://<host-de-webhooks>/hooks/repo/${r.id}`),
+      h('button', { onclick: act(async () => copy(r.hookSecret)) }, 'Copiar secreto')));
+}
+
+// ---- Rutas ----
+function route() {
+  clearTimeout(timer);
+  const v = ++view, [, page, arg] = location.hash.split('/');
+  bar.hidden = false;
+  for (const a of document.querySelectorAll('nav a')) a.toggleAttribute('aria-current', (a.hash === '#/repos') === (page === 'repos'));
+  const fn = page === 'stack' && arg ? stackView : page === 'repos' ? reposView : stacksView;
+  fn(v, arg).catch(e => { if (v === view) show(h('div', { cls: 'notice bad' }, e.message)); });
+}
+document.getElementById('logout').onclick = async () => { await call('POST', '/logout').catch(() => {}); showLogin(); };
+addEventListener('hashchange', route);
+route();
