@@ -142,11 +142,13 @@ func (s *Server) editStack(_ http.ResponseWriter, r *http.Request) (any, error) 
 	})
 }
 
-// deleteStack solo olvida el stack: contenedores, volúmenes y ficheros se quedan.
+// deleteStack solo olvida el stack y sus variables: contenedores, volúmenes y demás
+// ficheros se quedan.
 func (s *Server) deleteStack(_ http.ResponseWriter, r *http.Request) (any, error) {
 	name := r.PathValue("name")
-	return nil, s.store.Update(func(st *model.State) error {
-		if st.Stack(name) == nil {
+	var gone *model.Stack
+	err := s.store.Update(func(st *model.State) error {
+		if gone = st.Stack(name); gone == nil {
 			return model.ErrNotFound
 		}
 		if st.Last(name, func(d *model.Deployment) bool { return d.Status == model.Running }) != nil {
@@ -155,6 +157,10 @@ func (s *Server) deleteStack(_ http.ResponseWriter, r *http.Request) (any, error
 		st.Stacks = slices.DeleteFunc(st.Stacks, func(x *model.Stack) bool { return x.Name == name })
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return nil, s.engine.Forget(gone)
 }
 
 func (s *Server) deploy(_ http.ResponseWriter, r *http.Request) (any, error) {

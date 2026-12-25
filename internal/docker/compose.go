@@ -31,10 +31,11 @@ func (c Compose) args(args ...string) []string {
 // Config es la parte que interesa del compose ya resuelto.
 type Config struct {
 	Services map[string]struct {
-		Build   any
-		Volumes []struct{ Type, Source string }
-		Configs []struct{ Source string }
-		Secrets []struct{ Source string }
+		Build    any
+		Provider any
+		Volumes  []struct{ Type, Source string }
+		Configs  []struct{ Source string }
+		Secrets  []struct{ Source string }
 	}
 	Configs map[string]struct{ File string }
 	Secrets map[string]struct{ File string }
@@ -48,7 +49,16 @@ func (c Compose) Config(ctx context.Context) (cfg Config, err error) {
 	if err != nil {
 		return cfg, fmt.Errorf("docker compose config: %w", err)
 	}
-	return cfg, json.Unmarshal(b, &cfg)
+	if err := json.Unmarshal(b, &cfg); err != nil {
+		return cfg, err
+	}
+	for name, s := range cfg.Services {
+		// Compose ejecutaría ese programa dentro de Muelle, incluso al simular.
+		if s.Provider != nil {
+			return cfg, fmt.Errorf("el servicio %s usa «provider», que Muelle no admite", name)
+		}
+	}
+	return cfg, nil
 }
 
 // Mounted devuelve las rutas del host que cada servicio monta desde ficheros.

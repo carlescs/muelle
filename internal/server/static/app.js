@@ -203,8 +203,8 @@ async function liveView(v, name, el, data, logs) {
   try {
     data ??= await call('GET', '/stacks/' + name);
     const last = data.deployments[0];
-    logs.open ??= active(last) || last?.status === 'failed' ? last.id : null;
-    if (active(last) && !logs.seen?.has(last.id)) { logs.open = last.id; (logs.seen ??= new Set()).add(last.id); }
+    logs.open ??= !can('operator') ? null : active(last) || last?.status === 'failed' ? last.id : null;
+    if (can('operator') && active(last) && !logs.seen?.has(last.id)) { logs.open = last.id; (logs.seen ??= new Set()).add(last.id); }
     if (logs.open) await loadLog(logs);
     if (v !== view) return;
     paintLive(name, el, data, logs, async id => {
@@ -245,7 +245,7 @@ function paintLive(name, el, data, logs, toggle) {
         can('operator') && d.status === 'success' && d.id !== current?.id && h('button', { onclick: act(async () => {
           if (confirm(`¿Volver ${name} al despliegue #${d.id}? Se usan el compose y las imágenes de entonces. Los datos y las variables de Muelle no cambian.`)) await deploy(name, { rollbackOf: d.id });
         }) }, 'Volver a este'),
-        d.started && h('button', { cls: 'quiet', 'aria-expanded': String(logs.open === d.id), onclick: act(() => toggleLog(d.id)) }, 'Registro')),
+        can('operator') && d.started && h('button', { cls: 'quiet', 'aria-expanded': String(logs.open === d.id), onclick: act(() => toggleLog(d.id)) }, 'Registro')),
       logs.open === d.id && logs[d.id] && logRow(logs[d.id].text))))
       : h('p', { cls: 'muted' }, 'Aún no se ha desplegado con Muelle. Usa «Simular» para ver qué cambiaría.'));
   const pre = el.querySelector('pre');
@@ -355,7 +355,7 @@ async function usersView(v) {
     }) },
       h('div', { cls: 'fields' }, h('label', {}, 'Usuario', name), h('label', {}, 'Rol', role)),
       h('label', {}, 'Contraseña inicial', h('small', {}, 'Al menos 12 caracteres. Podrá cambiarla en su cuenta.'), pw),
-      h('p', { cls: 'help' }, 'Lector: ve el estado y el historial. Operador: además despliega, vuelve atrás y lee los logs. Administrador: además gestiona stacks, variables, repositorios y usuarios.'),
+      h('p', { cls: 'help' }, 'Lector: ve el estado y el historial. Operador: además despliega, vuelve atrás y lee los registros. Administrador: además gestiona stacks, variables, repositorios y usuarios.'),
       h('button', { cls: 'primary' }, 'Añadir')));
 }
 

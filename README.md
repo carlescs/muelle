@@ -47,8 +47,8 @@ sudo docker logs muelle
 
 | Rol | Puede |
 | --- | --- |
-| Lector | Ver el estado, el historial y los registros de despliegue |
-| Operador | Además, desplegar, volver atrás, simular y leer los logs de los contenedores |
+| Lector | Ver el estado y el historial |
+| Operador | Además, desplegar, volver atrás, simular y leer los registros de despliegue y los logs de los contenedores |
 | Administrador | Además, gestionar stacks, variables, secretos, repositorios y usuarios |
 
 Cada uno cambia su contraseña en su cuenta. Si pierdes la de un administrador, esto genera una nueva (cambia `admin` por su nombre de usuario):
@@ -114,6 +114,19 @@ El tag llega al compose en la variable que elijas en el stack (`LYDIUS_VERSION`,
 
 - Muelle usa el socket de Docker: quien entre en la web, o pueda escribir en un repositorio con despliegue automático, controla el NAS. No publiques el puerto 8085 en internet.
 - El token de Git, las variables y los secretos se guardan sin cifrar en la base de datos. Protege sus copias de seguridad. Las contraseñas de los usuarios se guardan con Argon2id.
+- La interfaz rechaza las conexiones de otros contenedores de sus redes. Si la sirves desde un proxy en un contenedor, pon `MUELLE_BLOCK_CONTAINERS=false`.
+- Con token, Git no sigue redirecciones, para no entregarlo a otro servidor. Usa la URL definitiva del repositorio (en GitLab, acabada en `.git`).
+- Los compose no pueden usar `provider` ni `include` remotos (`oci://` o Git): ejecutarían o traerían código ajeno al repositorio, incluso al simular.
+
+### HTTPS
+
+Con `http://<ip-del-nas>:8085` la contraseña viaja sin cifrar y, como los navegadores no separan las cookies por puerto, las demás webs de esa misma IP reciben la cookie de sesión. Para evitarlo, usa un nombre propio con HTTPS en el proxy inverso de DSM (*Portal de inicio de sesión › Avanzado › Proxy inverso*):
+
+1. Origen `https://muelle.tudominio`, destino `http://localhost:8085`.
+2. En *Encabezado personalizado*, añade `X-Forwarded-Proto` con el valor `https`.
+3. Pon `MUELLE_BIND=127.0.0.1` en `.env`, para que el puerto 8085 deje de estar abierto en la red.
+
+Que ese nombre solo se resuelva o se admita desde tu red local.
 
 ## Límites
 
@@ -129,6 +142,7 @@ El tag llega al compose en la variable que elijas en el stack (`LYDIUS_VERSION`,
 | `MUELLE_PASSWORD` | | Contraseña inicial que pide el asistente. Vacía: se genera y se escribe en el registro |
 | `PGHOST`, `PGUSER`, `PGPASSWORD`, `PGDATABASE` | | Conexión con PostgreSQL. `MUELLE_DATABASE_URL` tiene prioridad |
 | `MUELLE_DATA_DIR` | `/volume1/docker/muelle` | El `compose.yaml` pone `/volume1/docker/muelle/data`. Debe montarse con la misma ruta dentro y fuera |
+| `MUELLE_BLOCK_CONTAINERS` | `false` | El `compose.yaml` pone `true`. Rechaza en la interfaz las conexiones de otros contenedores |
 | `MUELLE_POLL_INTERVAL` | `2m` | Mínimo `10s` |
 
 ## Versiones

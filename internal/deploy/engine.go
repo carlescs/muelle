@@ -241,6 +241,14 @@ func (e *Engine) deploy(ctx context.Context, d *model.Deployment, out io.Writer)
 	return nil
 }
 
+// Forget borra las variables que Muelle escribió en disco para un stack ya quitado y su
+// copia de simulación. Los demás ficheros se quedan: los contenedores pueden usarlos.
+func (e *Engine) Forget(s *model.Stack) error {
+	check := filepath.Join(e.Store.Dir(), "check", s.Name)
+	return errors.Join(e.Git.ForgetEnv(filepath.Join(e.Store.Dir(), "stacks", s.Name), s),
+		os.RemoveAll(check), os.RemoveAll(check+".index"), os.RemoveAll(check+".override.yaml"))
+}
+
 // composeEnv ofrece MUELLE_STACK_DIR, la carpeta del stack mantenida desde Git,
 // para montar ficheros del repositorio con ruta absoluta.
 func (e *Engine) composeEnv(s *model.Stack) []string {

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"net"
 	"net/http"
 	"strconv"
 
@@ -8,14 +9,31 @@ import (
 	"github.com/carlescs/muelle/internal/model"
 )
 
-const cookieName = "muelle"
+// clientIP es la dirección de la conexión. X-Forwarded-For no se mira: lo puede inventar cualquiera.
+func clientIP(r *http.Request) string {
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	return host
+}
+
+func isHTTPS(r *http.Request) bool {
+	return r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
+}
+
+// cookieName usa con HTTPS el prefijo __Host-: así el navegador no deja que otro
+// subdominio ponga la cookie, ni la envía nunca sin cifrar.
+func cookieName(r *http.Request) string {
+	if isHTTPS(r) {
+		return "__Host-muelle"
+	}
+	return "muelle"
+}
 
 type userKey struct{}
 
 func userOf(r *http.Request) *auth.User { return r.Context().Value(userKey{}).(*auth.User) }
 
 func sessionToken(r *http.Request) string {
-	c, err := r.Cookie(cookieName)
+	c, err := r.Cookie(cookieName(r))
 	if err != nil {
 		return ""
 	}
@@ -35,7 +53,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) (any, error) {
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	token, err := s.users.Login(r.Context(), in.Username, in.Password)
+	token, err := s.users.Login(r.Context(), clientIP(r), in.Username, in.Password)
 	if err != nil {
 		return nil, err
 	}
@@ -44,8 +62,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) (any, error) {
 }
 
 func setSession(w http.ResponseWriter, r *http.Request, token string) {
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: token, Path: "/", HttpOnly: true,
-		Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https", SameSite: http.SameSiteStrictMode, MaxAge: int(auth.SessionTTL.Seconds())})
+	http.SetCookie(w, &http.Cookie{Name: cookieName(r), Value: token, Path: "/", HttpOnly: true,
+		Secure: isHTTPS(r), SameSite: http.SameSiteStrictMode, MaxAge: int(auth.SessionTTL.Seconds())})
 }
 
 func (s *Server) setupStatus(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -58,7 +76,7 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) (any, error) {
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	token, err := s.users.Setup(r.Context(), in.Initial, in.Username, in.Password)
+	token, err := s.users.Setup(r.Context(), clientIP(r), in.Initial, in.Username, in.Password)
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +85,7 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) (any, error) {
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) (any, error) {
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Path: "/", MaxAge: -1})
+	http.SetCookie(w, &http.Cookie{Name: cookieName(r), Path: "/", HttpOnly: true, Secure: isHTTPS(r), SameSite: http.SameSiteStrictMode, MaxAge: -1})
 	return nil, s.users.Logout(r.Context(), sessionToken(r))
 }
 
@@ -78,7 +96,7 @@ func (s *Server) changePassword(_ http.ResponseWriter, r *http.Request) (any, er
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	return nil, s.users.ChangePassword(r.Context(), userOf(r), in.Current, in.New, sessionToken(r))
+	return nil, s.users.ChangePassword(r.Context(), clientIP(r), userOf(r), in.Current, in.New, sessionToken(r))
 }
 
 func (s *Server) listUsers(_ http.ResponseWriter, r *http.Request) (any, error) {
