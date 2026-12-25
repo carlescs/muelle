@@ -60,6 +60,9 @@ let me = null;
 const ROLES = { viewer: 'Lector', operator: 'Operador', admin: 'Administrador' };
 const can = role => { const o = ['viewer', 'operator', 'admin']; return o.indexOf(me?.role) >= o.indexOf(role); };
 
+// Sin HTTPS el navegador descarta la cookie de sesión y se volvería aquí sin explicación.
+const needsHTTPS = () => !isSecureContext && h('div', { cls: 'notice bad' }, 'Abre Muelle con https://. Sin cifrar, el navegador no guarda la sesión y no podrás entrar.');
+
 async function showLogin() {
   clearTimeout(timer); const v = ++view; me = null; bar.hidden = true;
   const { needed } = await call('GET', '/setup/status').catch(() => ({}));
@@ -67,7 +70,7 @@ async function showLogin() {
   if (needed) return setupUser();
   const user = h('input', { name: 'username', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', required: true });
   const pw = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true });
-  show(h('div', { cls: 'login' }, h('h1', {}, 'Muelle'),
+  show(h('div', { cls: 'login' }, h('h1', {}, 'Muelle'), needsHTTPS(),
     h('form', { onsubmit: act(async () => { await call('POST', '/login', { username: user.value, password: pw.value }); route(); }) },
       h('label', {}, 'Usuario', user), h('label', {}, 'Contraseña', pw), h('button', { cls: 'primary' }, 'Entrar'))));
   user.focus();
@@ -81,7 +84,7 @@ function setupUser() {
   const user = h('input', { name: 'username', value: 'admin', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', required: true });
   const pw = h('input', { type: 'password', name: 'password', autocomplete: 'new-password', minlength: '12', required: true });
   const again = h('input', { type: 'password', name: 'again', autocomplete: 'new-password', required: true });
-  show(h('div', { cls: 'setup narrow' }, setupHead(1, 'Crea tu usuario', 'Será el administrador de Muelle. Después podrás añadir más usuarios.'),
+  show(h('div', { cls: 'setup narrow' }, setupHead(1, 'Crea tu usuario', 'Será el administrador de Muelle. Después podrás añadir más usuarios.'), needsHTTPS(),
     h('form', { onsubmit: act(async () => {
       if (pw.value !== again.value) throw new Error('Las dos contraseñas no coinciden');
       await call('POST', '/setup', { initial: initial.value, username: user.value, password: pw.value });

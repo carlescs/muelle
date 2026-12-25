@@ -17,8 +17,8 @@ services:
       PGPASSWORD: ${MUELLE_DB_PASSWORD:?Define MUELLE_DB_PASSWORD en .env}
       MUELLE_DATA_DIR: ${VOLUME1_PATH:-/volume1}/docker/muelle/data
       MUELLE_POLL_INTERVAL: ${MUELLE_POLL_INTERVAL:-2m}
-      # Cierra la interfaz a los demás contenedores, como los de traefik-net.
-      MUELLE_BLOCK_CONTAINERS: ${MUELLE_BLOCK_CONTAINERS:-true}
+      # true cierra la interfaz a los demás contenedores, también a Traefik.
+      MUELLE_BLOCK_CONTAINERS: ${MUELLE_BLOCK_CONTAINERS:-false}
       TZ: ${TZ:-Europe/Madrid}
     volumes:
       # Equivale a dar root en el NAS a quien entre en Muelle.
@@ -26,7 +26,7 @@ services:
       # La ruta debe ser la misma a ambos lados: Compose la usa para los volúmenes relativos.
       - ${VOLUME1_PATH:-/volume1}/docker/muelle/data:${VOLUME1_PATH:-/volume1}/docker/muelle/data
     ports:
-      - "${MUELLE_BIND:-0.0.0.0}:${MUELLE_PORT:-8085}:8080" # interfaz, solo red local
+      - "${MUELLE_BIND:-0.0.0.0}:${MUELLE_PORT:-8085}:8080" # interfaz; se entra con HTTPS a través de un proxy
     networks:
       - default
       - traefik-net

@@ -15,25 +15,16 @@ func clientIP(r *http.Request) string {
 	return host
 }
 
-func isHTTPS(r *http.Request) bool {
-	return r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
-}
-
-// cookieName usa con HTTPS el prefijo __Host-: así el navegador no deja que otro
-// subdominio ponga la cookie, ni la envía nunca sin cifrar.
-func cookieName(r *http.Request) string {
-	if isHTTPS(r) {
-		return "__Host-muelle"
-	}
-	return "muelle"
-}
+// El prefijo __Host- impide que otro subdominio ponga la cookie y obliga a que sea Secure:
+// la interfaz solo funciona con HTTPS (o en localhost).
+const cookieName = "__Host-muelle"
 
 type userKey struct{}
 
 func userOf(r *http.Request) *auth.User { return r.Context().Value(userKey{}).(*auth.User) }
 
 func sessionToken(r *http.Request) string {
-	c, err := r.Cookie(cookieName(r))
+	c, err := r.Cookie(cookieName)
 	if err != nil {
 		return ""
 	}
@@ -57,13 +48,13 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	setSession(w, r, token)
+	setSession(w, token)
 	return nil, nil
 }
 
-func setSession(w http.ResponseWriter, r *http.Request, token string) {
-	http.SetCookie(w, &http.Cookie{Name: cookieName(r), Value: token, Path: "/", HttpOnly: true,
-		Secure: isHTTPS(r), SameSite: http.SameSiteStrictMode, MaxAge: int(auth.SessionTTL.Seconds())})
+func setSession(w http.ResponseWriter, token string) {
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: token, Path: "/", HttpOnly: true,
+		Secure: true, SameSite: http.SameSiteStrictMode, MaxAge: int(auth.SessionTTL.Seconds())})
 }
 
 func (s *Server) setupStatus(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -80,12 +71,12 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	setSession(w, r, token)
+	setSession(w, token)
 	return nil, nil
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) (any, error) {
-	http.SetCookie(w, &http.Cookie{Name: cookieName(r), Path: "/", HttpOnly: true, Secure: isHTTPS(r), SameSite: http.SameSiteStrictMode, MaxAge: -1})
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
 	return nil, s.users.Logout(r.Context(), sessionToken(r))
 }
 

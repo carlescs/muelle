@@ -156,15 +156,13 @@ func TestLoginLimitPerAddress(t *testing.T) {
 
 func TestSecureCookie(t *testing.T) {
 	f := testkit.New(t, map[string]string{"a/compose.yaml": testkit.Sleeper})
-	h := newServer(f).UI()
-	https := map[string]string{"X-Forwarded-Proto": "https"}
-	w := do(h, "POST", "/api/login", fmt.Sprintf(`{"username":"admin","password":%q}`, testkit.Password), https)
+	w := do(newServer(f).UI(), "POST", "/api/login", fmt.Sprintf(`{"username":"admin","password":%q}`, testkit.Password), nil)
 	c := w.Header().Get("Set-Cookie")
-	if !strings.HasPrefix(c, "__Host-muelle=") || !strings.Contains(c, "; Secure") {
-		t.Fatal(c)
+	for _, want := range []string{"__Host-muelle=", "; Path=/", "; HttpOnly", "; Secure", "; SameSite=Strict"} {
+		if !strings.Contains(c, want) {
+			t.Errorf("falta %q en %s", want, c)
+		}
 	}
-	https["Cookie"] = strings.SplitN(c, ";", 2)[0]
-	expect(t, h, https, "GET", "/api/me", "", 200)
 }
 
 func TestDeleteStackForgetsVariables(t *testing.T) {
