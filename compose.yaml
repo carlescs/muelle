@@ -1,8 +1,7 @@
 name: muelle
 services:
   muelle:
-    build: .
-    image: muelle:local
+    image: ghcr.io/carlescs/muelle:${MUELLE_VERSION:-latest}
     container_name: muelle
     restart: unless-stopped
     environment:

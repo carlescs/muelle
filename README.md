@@ -10,7 +10,7 @@ Despliega stacks de Docker Compose desde Git en un NAS Synology. Un contenedor, 
 
 ## Instalar en el NAS
 
-Necesitas Container Manager (DSM 7.2) y la red `traefik-net`. Copia esta carpeta a `/volume1/docker/muelle/app` y, por SSH:
+Necesitas Container Manager (DSM 7.2) y la red `traefik-net`. Copia `compose.yaml` y `.env.example` a `/volume1/docker/muelle/app` y, por SSH:
 
 ```bash
 sudo mkdir -p /volume1/docker/muelle/data
@@ -20,10 +20,14 @@ sudo mkdir -p /volume1/docker/muelle/data
 cd /volume1/docker/muelle/app && cp .env.example .env && chmod 600 .env
 ```
 
-Pon en `.env` una `MUELLE_PASSWORD` de al menos 12 caracteres y arranca:
+Pon en `.env` una `MUELLE_PASSWORD` de al menos 12 caracteres e inicia sesión en ghcr.io. Mientras el paquete sea privado, hace falta un token *classic* de GitHub con permiso `read:packages`, que se usa como contraseña:
 
 ```bash
-sudo docker compose up -d --build
+sudo docker login ghcr.io -u carlescs
+```
+
+```bash
+sudo docker compose up -d
 ```
 
 La web queda en `http://<ip-del-nas>:8085`.
@@ -79,7 +83,7 @@ El tag llega al compose en la variable que elijas en el stack (`LYDIUS_VERSION`,
 - Los despliegues van de uno en uno y no se pueden cancelar (máximo 30 minutos).
 - La vuelta atrás recupera compose e imágenes, no los datos: una migración de base de datos no se deshace. Usa las variables de Muelle actuales, no las de entonces.
 - Si un despliegue falla no se vuelve atrás solo.
-- Muelle no se despliega a sí mismo. Para actualizarlo, repite `docker compose up -d --build`.
+- Muelle no se despliega a sí mismo. Para actualizarlo: `sudo docker compose pull && sudo docker compose up -d`.
 
 ## Configuración
 
@@ -89,7 +93,13 @@ El tag llega al compose en la variable que elijas en el stack (`LYDIUS_VERSION`,
 | `MUELLE_DATA_DIR` | `/volume1/docker/muelle` | El `compose.yaml` pone `/volume1/docker/muelle/data`. Debe montarse con la misma ruta dentro y fuera |
 | `MUELLE_POLL_INTERVAL` | `2m` | Mínimo `10s` |
 
+## Versiones
+
+Cada push a `main` publica `ghcr.io/carlescs/muelle:latest` y `:sha-<commit>`, para amd64 y arm64, si pasan las pruebas. Un tag `v1.2.3` publica además `:1.2.3` y `:1.2`. Elige cuál usar con `MUELLE_VERSION` en `.env`.
+
 ## Desarrollo
+
+Para construir la imagen en local: `docker build -t ghcr.io/carlescs/muelle:latest .`
 
 ```bash
 go test ./...
