@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -30,10 +31,6 @@ func main() {
 		}
 		return
 	}
-	password := os.Getenv("MUELLE_PASSWORD")
-	if len(password) < 12 {
-		log.Fatal("MUELLE_PASSWORD es obligatoria y debe tener al menos 12 caracteres: quien entra en Muelle controla Docker, y por tanto el NAS")
-	}
 	every, err := time.ParseDuration(env("MUELLE_POLL_INTERVAL", "2m"))
 	if err != nil || every < 10*time.Second {
 		log.Fatal("MUELLE_POLL_INTERVAL debe ser una duración de al menos 10s, por ejemplo 2m")
@@ -42,15 +39,34 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	store, err := openStore(dir)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	db, err := connect(ctx)
 	if err != nil {
 		log.Fatal(err)
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	defer db.Close()
+	if len(os.Args) == 3 && os.Args[1] == "reset-password" {
+		pw, err := (&Users{db: db}).reset(ctx, os.Args[2])
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Printf("Nueva contraseña de %s: %s\n", os.Args[2], pw)
+		return
+	}
+	if len(os.Args) > 1 {
+		log.Fatal("uso: muelle [healthcheck | reset-password <usuario>]")
+	}
+	store, err := openStore(ctx, dir, db)
+	if err != nil {
+		log.Fatal(err)
+	}
+	users := &Users{db: db}
+	if err := users.bootstrap(ctx, os.Getenv("MUELLE_PASSWORD")); err != nil {
+		log.Fatal(err)
+	}
 	engine := newEngine(store)
-	srv := newServer(ctx, engine, password)
+	srv := newServer(ctx, engine, users)
 	if srv.warning = engine.docker.mountWarning(ctx); srv.warning != "" {
 		log.Print("AVISO: ", srv.warning)
 	}

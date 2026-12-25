@@ -21,7 +21,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -46,24 +45,15 @@ var (
 	validBranch = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./-]*$`)
 )
 
-const (
-	sessionTTL  = 30 * 24 * time.Hour
-	maxFailures = 10 // intentos de acceso fallidos por minuto
-)
-
 type Server struct {
-	ctx      context.Context
-	e        *Engine
-	password [32]byte
-	warning  string
-
-	mu       sync.Mutex
-	sessions map[string]time.Time
-	failures []time.Time
+	ctx     context.Context
+	e       *Engine
+	users   *Users
+	warning string
 }
 
-func newServer(ctx context.Context, e *Engine, password string) *Server {
-	return &Server{ctx: ctx, e: e, password: sha256.Sum256([]byte(password)), sessions: map[string]time.Time{}}
+func newServer(ctx context.Context, e *Engine, users *Users) *Server {
+	return &Server{ctx: ctx, e: e, users: users}
 }
 
 type handler func(w http.ResponseWriter, r *http.Request) (any, error)
@@ -110,29 +100,39 @@ func (s *Server) ui() http.Handler {
 	mux.HandleFunc("GET /healthz", healthz)
 	mux.Handle("GET /", http.FileServerFS(web))
 	mux.HandleFunc("POST /api/login", api(s.login))
-	auth := func(pattern string, h handler) {
+	auth := func(pattern string, min Role, h handler) {
 		mux.HandleFunc(pattern, api(func(w http.ResponseWriter, r *http.Request) (any, error) {
-			if !s.authenticated(r) {
-				return nil, httpError{http.StatusUnauthorized, "Inicia sesión"}
+			u, err := s.currentUser(r)
+			if err != nil {
+				return nil, err
 			}
-			return h(w, r)
+			if !u.Role.atLeast(min) {
+				return nil, httpError{http.StatusForbidden, "Tu usuario no tiene permiso para esto"}
+			}
+			return h(w, r.WithContext(context.WithValue(r.Context(), userKey{}, u)))
 		}))
 	}
-	auth("POST /api/logout", s.logout)
-	auth("GET /api/state", s.state)
-	auth("POST /api/repos", s.addRepo)
-	auth("PUT /api/repos/{id}", s.editRepo)
-	auth("DELETE /api/repos/{id}", s.deleteRepo)
-	auth("GET /api/repos/{id}/scan", s.scanRepo)
-	auth("POST /api/repos/{id}/check", s.checkRepo)
-	auth("POST /api/stacks", s.addStacks)
-	auth("GET /api/stacks/{name}", s.stackDetail)
-	auth("PUT /api/stacks/{name}", s.editStack)
-	auth("DELETE /api/stacks/{name}", s.deleteStack)
-	auth("POST /api/stacks/{name}/deploy", s.deploy)
-	auth("POST /api/stacks/{name}/preview", s.preview)
-	auth("GET /api/stacks/{name}/logs", s.containerLogs)
-	auth("GET /api/deployments/{id}/log", s.deploymentLog)
+	auth("POST /api/logout", Viewer, s.logout)
+	auth("GET /api/me", Viewer, s.me)
+	auth("PUT /api/me/password", Viewer, s.changePassword)
+	auth("GET /api/users", Admin, s.listUsers)
+	auth("POST /api/users", Admin, s.addUser)
+	auth("PUT /api/users/{id}", Admin, s.editUser)
+	auth("DELETE /api/users/{id}", Admin, s.deleteUser)
+	auth("GET /api/state", Viewer, s.state)
+	auth("POST /api/repos", Admin, s.addRepo)
+	auth("PUT /api/repos/{id}", Admin, s.editRepo)
+	auth("DELETE /api/repos/{id}", Admin, s.deleteRepo)
+	auth("GET /api/repos/{id}/scan", Admin, s.scanRepo)
+	auth("POST /api/repos/{id}/check", Operator, s.checkRepo)
+	auth("POST /api/stacks", Admin, s.addStacks)
+	auth("GET /api/stacks/{name}", Viewer, s.stackDetail)
+	auth("PUT /api/stacks/{name}", Admin, s.editStack)
+	auth("DELETE /api/stacks/{name}", Admin, s.deleteStack)
+	auth("POST /api/stacks/{name}/deploy", Operator, s.deploy)
+	auth("POST /api/stacks/{name}/preview", Operator, s.preview)
+	auth("GET /api/stacks/{name}/logs", Operator, s.containerLogs)
+	auth("GET /api/deployments/{id}/log", Viewer, s.deploymentLog)
 
 	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -141,56 +141,6 @@ func (s *Server) ui() http.Handler {
 		h.Set("Referrer-Policy", "no-referrer")
 		mux.ServeHTTP(w, r)
 	}))
-}
-
-func (s *Server) login(w http.ResponseWriter, r *http.Request) (any, error) {
-	var in struct{ Password string }
-	if err := decode(r, &in); err != nil {
-		return nil, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	now := time.Now()
-	s.failures = slices.DeleteFunc(s.failures, func(t time.Time) bool { return now.Sub(t) > time.Minute })
-	if len(s.failures) >= maxFailures {
-		return nil, httpError{http.StatusTooManyRequests, "Demasiados intentos. Espera un minuto."}
-	}
-	sum := sha256.Sum256([]byte(in.Password))
-	if subtle.ConstantTimeCompare(sum[:], s.password[:]) != 1 {
-		s.failures = append(s.failures, now)
-		return nil, httpError{http.StatusUnauthorized, "Contraseña incorrecta"}
-	}
-	for k, exp := range s.sessions {
-		if now.After(exp) {
-			delete(s.sessions, k)
-		}
-	}
-	id := randomHex(32)
-	s.sessions[id] = now.Add(sessionTTL)
-	http.SetCookie(w, &http.Cookie{Name: "muelle", Value: id, Path: "/", HttpOnly: true,
-		Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https", SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
-	return nil, nil
-}
-
-func (s *Server) authenticated(r *http.Request) bool {
-	c, err := r.Cookie("muelle")
-	if err != nil {
-		return false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	exp, ok := s.sessions[c.Value]
-	return ok && time.Now().Before(exp)
-}
-
-func (s *Server) logout(w http.ResponseWriter, r *http.Request) (any, error) {
-	if c, err := r.Cookie("muelle"); err == nil {
-		s.mu.Lock()
-		delete(s.sessions, c.Value)
-		s.mu.Unlock()
-	}
-	http.SetCookie(w, &http.Cookie{Name: "muelle", Path: "/", MaxAge: -1})
-	return nil, nil
 }
 
 type repoView struct {
@@ -217,11 +167,15 @@ func viewStack(st *State, x *Stack) stackView {
 	return v
 }
 
-func (s *Server) state(http.ResponseWriter, *http.Request) (any, error) {
+func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 	st := s.e.store.snapshot()
 	repos, stacks := []repoView{}, []stackView{}
-	for _, r := range st.Repos {
-		repos = append(repos, repoView{Repo: r, HasToken: r.Token != ""})
+	admin := userOf(r).Role == Admin
+	for _, x := range st.Repos {
+		if !admin {
+			x.HookSecret = ""
+		}
+		repos = append(repos, repoView{Repo: x, HasToken: x.Token != ""})
 	}
 	for _, x := range st.Stacks {
 		stacks = append(stacks, viewStack(&st, x))
@@ -392,6 +346,9 @@ func (s *Server) stackDetail(_ http.ResponseWriter, r *http.Request) (any, error
 			deps = append(deps, d)
 		}
 	}
+	if userOf(r).Role != Admin { // las variables contienen contraseñas
+		x.Env, x.HookSecret = "", ""
+	}
 	out := map[string]any{"stack": x, "summary": viewStack(&st, x), "deployments": deps}
 	cs, err := s.e.docker.containers(r.Context(), x.Name)
 	if err != nil {
@@ -445,7 +402,7 @@ func (s *Server) deploy(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	return s.enqueue(Deployment{Stack: r.PathValue("name"), Trigger: "manual", Tag: in.Tag, RollbackOf: in.RollbackOf})
+	return s.enqueue(Deployment{Stack: r.PathValue("name"), Trigger: "manual", User: userOf(r).Username, Tag: in.Tag, RollbackOf: in.RollbackOf})
 }
 
 func (s *Server) enqueue(d Deployment) (any, error) {

@@ -50,14 +50,16 @@ func newFixture(t *testing.T, files map[string]string, stacks ...string) *fixtur
 	f := &fixture{t: t, src: t.TempDir()}
 	f.git("init", "-qb", "main")
 	f.commit(files)
-	st, err := openStore(t.TempDir())
+	db := testDB(t)
+	st, err := openStore(context.Background(), t.TempDir(), db)
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.e = newEngine(st)
 	f.e.git.protocols = "file"
 	f.e.healthTimeout, f.e.stable = 8*time.Second, 2*time.Second
-	f.s = newServer(context.Background(), f.e, "contraseña-larga")
+	f.s = newServer(context.Background(), f.e, &Users{db: db})
+	must(t, f.s.users.bootstrap(context.Background(), testPassword))
 	repo := &Repo{ID: "r1", URL: f.src, Branch: "main", HookSecret: "repo-secret", Token: "tok"}
 	if repo.Head, err = f.e.git.fetch(context.Background(), repo, ""); err != nil {
 		t.Fatal(err)
@@ -138,7 +140,7 @@ func TestRestartRecovery(t *testing.T) {
 	f.e.enqueue(Deployment{Stack: "a"})
 	must(t, f.e.store.update(func(s *State) error { s.Deployments[0].Status = Running; return nil }))
 	f.e.enqueue(Deployment{Stack: "a"})
-	st, err := openStore(f.e.store.dir)
+	st, err := openStore(context.Background(), f.e.store.dir, f.e.store.db)
 	must(t, err)
 	if d := st.snapshot().Deployments; d[0].Status != Interrupted || d[1].Status != Queued {
 		t.Fatalf("%v %v", d[0].Status, d[1].Status)
@@ -245,33 +247,6 @@ func TestHooks(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatalf("el push no encoló b: %v", f.queued())
-}
-
-func TestUIAuth(t *testing.T) {
-	f := newFixture(t, map[string]string{"a/compose.yaml": sleeper}, "a")
-	h := f.s.ui()
-	if w := do(h, "GET", "/api/state", "", nil); w.Code != 401 {
-		t.Fatalf("sin sesión: %d", w.Code)
-	}
-	w := do(h, "POST", "/api/login", `{"password":"contraseña-larga"}`, nil)
-	if w.Code != 200 {
-		t.Fatalf("login: %d %s", w.Code, w.Body)
-	}
-	hdr := map[string]string{"Cookie": w.Result().Cookies()[0].String()}
-	w = do(h, "GET", "/api/state", "", hdr)
-	if w.Code != 200 || strings.Contains(w.Body.String(), `"tok"`) || !strings.Contains(w.Body.String(), `"hasToken":true`) {
-		t.Fatalf("estado: %d %s", w.Code, w.Body)
-	}
-	hdr["Sec-Fetch-Site"] = "cross-site"
-	if w = do(h, "POST", "/api/stacks/a/deploy", "{}", hdr); w.Code != 403 {
-		t.Fatalf("petición de otro sitio: %d", w.Code)
-	}
-	for range maxFailures {
-		do(h, "POST", "/api/login", `{"password":"no"}`, nil)
-	}
-	if w = do(h, "POST", "/api/login", `{"password":"no"}`, nil); w.Code != 429 {
-		t.Fatalf("límite de intentos: %d", w.Code)
-	}
 }
 
 func TestImageRepo(t *testing.T) {

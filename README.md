@@ -1,11 +1,12 @@
 # Muelle
 
-Despliega stacks de Docker Compose desde Git en un NAS Synology. Un contenedor, sin base de datos y sin dependencias de Go externas.
+Despliega stacks de Docker Compose desde Git en un NAS Synology. Dos contenedores: Muelle y su PostgreSQL.
 
 - **Un repositorio, muchos stacks.** Solo se redespliega el stack cuya carpeta cambia.
 - **Tres disparadores:** el botón de la web, un cambio en Git (sondeo o webhook) y una llamada desde CI, con o sin tag.
 - **Vuelta atrás real.** Cada despliegue guarda el digest exacto de sus imágenes, así que funciona aunque uses `:latest`.
 - **Comprueba el resultado.** Un despliegue solo es correcto si los contenedores arrancan, superan su healthcheck y no se reinician.
+- **Usuarios y roles.** Cada despliegue manual guarda quién lo lanzó.
 - **Simulación.** Enseña qué contenedores se crearían o recrearían, sin tocarlos.
 
 ## Instalar en el NAS
@@ -13,14 +14,14 @@ Despliega stacks de Docker Compose desde Git en un NAS Synology. Un contenedor, 
 Necesitas Container Manager (DSM 7.2) y la red `traefik-net`. Copia `compose.yaml` y `.env.example` a `/volume1/docker/muelle/app` y, por SSH:
 
 ```bash
-sudo mkdir -p /volume1/docker/muelle/data
+sudo mkdir -p /volume1/docker/muelle/data /volume1/docker/muelle/db
 ```
 
 ```bash
 cd /volume1/docker/muelle/app && cp .env.example .env && chmod 600 .env
 ```
 
-Pon en `.env` una `MUELLE_PASSWORD` de al menos 12 caracteres e inicia sesión en ghcr.io. Mientras el paquete sea privado, hace falta un token *classic* de GitHub con permiso `read:packages`, que se usa como contraseña:
+Pon en `.env` una `MUELLE_PASSWORD` de al menos 12 caracteres y una `MUELLE_DB_PASSWORD`, e inicia sesión en ghcr.io. Mientras el paquete sea privado, hace falta un token *classic* de GitHub con permiso `read:packages`, que se usa como contraseña:
 
 ```bash
 sudo docker login ghcr.io -u carlescs
@@ -30,7 +31,33 @@ sudo docker login ghcr.io -u carlescs
 sudo docker compose up -d
 ```
 
-La web queda en `http://<ip-del-nas>:8085`.
+La web queda en `http://<ip-del-nas>:8085`. Entra con el usuario `admin` y la contraseña de `MUELLE_PASSWORD`.
+
+## Usuarios
+
+| Rol | Puede |
+| --- | --- |
+| Lector | Ver el estado, el historial y los registros de despliegue |
+| Operador | Además, desplegar, volver atrás, simular y leer los logs de los contenedores |
+| Administrador | Además, gestionar stacks, variables, secretos, repositorios y usuarios |
+
+`MUELLE_PASSWORD` solo sirve para crear `admin` la primera vez; después, cada uno cambia su contraseña en su cuenta. Si pierdes la de un administrador, esto genera una nueva:
+
+```bash
+sudo docker exec muelle muelle reset-password admin
+```
+
+## Base de datos
+
+Muelle lleva su propio PostgreSQL en vez de usar uno compartido: así sigue en pie aunque despliegues o rompas el stack de ese otro. Si aun así prefieres otro servidor, quita el servicio `db` y cambia las variables `PG*`, o define `MUELLE_DATABASE_URL`.
+
+Para hacer una copia de seguridad:
+
+```bash
+sudo docker exec muelle-db pg_dump -U muelle muelle > muelle.sql
+```
+
+Los registros de cada despliegue y las copias de Git están en `data/`. Si vienes de la primera versión, `data/state.json` se importa al arrancar.
 
 ## Adoptar stacks que ya funcionan
 
@@ -76,7 +103,7 @@ El tag llega al compose en la variable que elijas en el stack (`LYDIUS_VERSION`,
 ## Seguridad
 
 - Muelle usa el socket de Docker: quien entre en la web, o pueda escribir en un repositorio con despliegue automático, controla el NAS. No publiques el puerto 8085 en internet.
-- El token de Git, las variables y los secretos se guardan sin cifrar en `data/state.json`, legible solo por root. Protege también sus copias de seguridad.
+- El token de Git, las variables y los secretos se guardan sin cifrar en la base de datos. Protege sus copias de seguridad. Las contraseñas de los usuarios se guardan con Argon2id.
 
 ## Límites
 
@@ -89,7 +116,8 @@ El tag llega al compose en la variable que elijas en el stack (`LYDIUS_VERSION`,
 
 | Variable | Por defecto | |
 | --- | --- | --- |
-| `MUELLE_PASSWORD` | | Obligatoria |
+| `MUELLE_PASSWORD` | | Contraseña inicial de `admin`. Obligatoria solo en el primer arranque |
+| `PGHOST`, `PGUSER`, `PGPASSWORD`, `PGDATABASE` | | Conexión con PostgreSQL. `MUELLE_DATABASE_URL` tiene prioridad |
 | `MUELLE_DATA_DIR` | `/volume1/docker/muelle` | El `compose.yaml` pone `/volume1/docker/muelle/data`. Debe montarse con la misma ruta dentro y fuera |
 | `MUELLE_POLL_INTERVAL` | `2m` | Mínimo `10s` |
 
@@ -105,4 +133,4 @@ Para construir la imagen en local: `docker build -t ghcr.io/carlescs/muelle:late
 go test ./...
 ```
 
-Con Docker en marcha también se ejecutan las pruebas de integración; `-short` las omite.
+Las pruebas necesitan Docker: arrancan un PostgreSQL temporal. Para usar otro, define `MUELLE_TEST_DATABASE_URL`. Con `-short` se omiten los despliegues reales.

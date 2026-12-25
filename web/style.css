@@ -59,7 +59,7 @@ pre { background: var(--log); color: var(--log-ink, #d9e6e8); padding: 14px 16px
 form, .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
 label { display: block; font-weight: 600; margin-bottom: 14px; }
 label small, .help { display: block; font-weight: 400; color: var(--muted); font-size: 13px; max-width: 70ch; }
-input:not([type=checkbox]), textarea { display: block; width: 100%; margin-top: 5px; padding: 8px 10px; font: inherit; font-weight: 400; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 7px; }
+input:not([type=checkbox]), textarea, select { display: block; width: 100%; margin-top: 5px; padding: 8px 10px; font: inherit; font-weight: 400; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 7px; }
 textarea { font: 13px/1.5 var(--mono); min-height: 130px; resize: vertical; }
 label.check { display: flex; gap: 10px; align-items: flex-start; }
 input[type=checkbox] { width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--accent); flex: none; }
@@ -74,11 +74,17 @@ details { margin-top: 12px; } summary { cursor: pointer; font-weight: 600; }
 .empty p { margin: 6px auto 18px; }
 #toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); max-width: min(560px, 92vw); background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 8px; opacity: 0; pointer-events: none; transition: opacity .15s; }
 #toast.on { opacity: 1; }
+.row.user { grid-template-columns: minmax(0, 1fr) 130px 160px 325px; }
+.row.user select { margin: 0; }
+#account { color: var(--ink); text-decoration: none; font-weight: 600; }
+dialog { border: 0; padding: 0; background: none; color: inherit; width: min(420px, 92vw); }
+dialog::backdrop { background: rgb(0 0 0 / .5); }
 @media (max-width: 760px) {
   header { padding: 10px 16px; gap: 10px; } main { padding: 20px 16px 60px; }
-  .row.stack, .row.deploy, .row.cont { grid-template-columns: minmax(0, 1fr) auto; }
-  .row.stack .info, .row.deploy .info, .row.cont .info { grid-column: 1 / -1; }
-  .row.stack .actions, .row.deploy .actions { grid-column: 1 / -1; }
+  header { flex-wrap: wrap; } nav { order: 1; flex-basis: 100%; } .brand { flex: 1; }
+  .row.stack, .row.deploy, .row.cont, .row.user { grid-template-columns: minmax(0, 1fr) auto; }
+  .row.stack .info, .row.deploy .info, .row.cont .info, .row.user .info { grid-column: 1 / -1; }
+  .row.stack .actions, .row.deploy .actions, .row.user .actions { grid-column: 1 / -1; }
   .fields { grid-template-columns: 1fr; }
 }
 .log { grid-column: 1 / -1; }

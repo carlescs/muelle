@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -11,6 +12,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const keepDeployments = 30 // por stack
@@ -55,7 +58,8 @@ type Deployment struct {
 	ID         int               `json:"id"`
 	Stack      string            `json:"stack"`
 	Status     Status            `json:"status"`
-	Trigger    string            `json:"trigger"` // manual, git, ci, rollback
+	Trigger    string            `json:"trigger"`        // manual, git, ci, rollback
+	User       string            `json:"user,omitempty"` // quién lo lanzó desde la web
 	Commit     string            `json:"commit,omitempty"`
 	Message    string            `json:"message,omitempty"`
 	Tree       string            `json:"tree,omitempty"`
@@ -129,29 +133,33 @@ func (s *State) enqueue(d Deployment) *Deployment {
 	return &d
 }
 
-// Store guarda el estado en un único JSON, escrito de forma atómica.
+// Store mantiene el estado en memoria y guarda cada cambio en PostgreSQL.
+// Leer de memoria permite seguir viendo el estado aunque la base de datos caiga.
+// Los registros de despliegue son ficheros en dir/logs.
 type Store struct {
 	dir string
-	mu  sync.Mutex
+	db  *pgxpool.Pool
+	wmu sync.Mutex // una escritura a la vez; protege rev
+	rev int64      // revisión de la base de datos a la que corresponde st
+	mu  sync.Mutex // protege st; nunca se retiene mientras se habla con la base de datos
 	st  State
 }
 
-func openStore(dir string) (*Store, error) {
+func openStore(ctx context.Context, dir string, db *pgxpool.Pool) (*Store, error) {
 	for _, d := range []string{"", "logs", "stacks", "repos", "check", "home"} {
 		if err := os.MkdirAll(filepath.Join(dir, d), 0o700); err != nil {
 			return nil, err
 		}
 	}
-	s := &Store{dir: dir}
-	b, err := os.ReadFile(s.path())
-	if errors.Is(err, os.ErrNotExist) {
-		return s, nil
+	s := &Store{dir: dir, db: db}
+	if err := migrate(ctx, db); err != nil {
+		return nil, fmt.Errorf("preparando la base de datos: %w", err)
 	}
-	if err != nil {
+	if err := s.load(ctx); err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(b, &s.st); err != nil {
-		return nil, fmt.Errorf("%s está dañado: %w", s.path(), err)
+	if err := s.importJSON(); err != nil {
+		return nil, err
 	}
 	// Lo que estaba en cola se conserva; lo que estaba a medias no se sabe cómo acabó.
 	return s, s.update(func(st *State) error {
@@ -165,7 +173,26 @@ func openStore(dir string) (*Store, error) {
 	})
 }
 
-func (s *Store) path() string { return filepath.Join(s.dir, "state.json") }
+// importJSON recupera el estado de la primera versión, que usaba state.json.
+func (s *Store) importJSON() error {
+	old := filepath.Join(s.dir, "state.json")
+	b, err := os.ReadFile(old)
+	if errors.Is(err, os.ErrNotExist) || len(s.st.Repos) > 0 {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var prev State
+	if err := json.Unmarshal(b, &prev); err != nil {
+		return fmt.Errorf("%s está dañado: %w", old, err)
+	}
+	if err := s.update(func(st *State) error { *st = prev; return nil }); err != nil {
+		return fmt.Errorf("importando %s: %w", old, err)
+	}
+	return os.Rename(old, old+".importado")
+}
+
 func (s *Store) logPath(id int) string {
 	return filepath.Join(s.dir, "logs", fmt.Sprintf("%d.log", id))
 }
@@ -190,40 +217,42 @@ func (s *Store) snapshot() State {
 }
 
 // update aplica f sobre una copia y solo la adopta si f y la escritura van bien.
+// f puede ejecutarse dos veces.
 func (s *Store) update(f func(*State) error) error {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	for retry := false; ; retry = true {
+		next := s.snapshot()
+		if err := f(&next); err != nil {
+			return err
+		}
+		removed := prune(&next)
+		err := s.save(ctx, &next)
+		if errors.Is(err, errStale) && !retry {
+			// Una escritura anterior se confirmó sin que llegáramos a saberlo.
+			if err := s.load(ctx); err != nil {
+				return err
+			}
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("guardando en la base de datos: %w", err)
+		}
+		s.set(next)
+		s.rev++
+		for _, id := range removed {
+			os.Remove(s.logPath(id))
+		}
+		return nil
+	}
+}
+
+func (s *Store) set(st State) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	next := clone(&s.st)
-	if err := f(&next); err != nil {
-		return err
-	}
-	for _, id := range prune(&next) {
-		os.Remove(s.logPath(id))
-	}
-	b, err := json.MarshalIndent(next, "", " ")
-	if err != nil {
-		return err
-	}
-	tmp := s.path() + ".tmp"
-	fh, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = fh.Write(b)
-	if err == nil {
-		err = fh.Sync()
-	}
-	if cerr := fh.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, s.path()); err != nil {
-		return err
-	}
-	s.st = next
-	return nil
+	s.st = st
 }
 
 // prune descarta historial antiguo, conservando siempre el último éxito.

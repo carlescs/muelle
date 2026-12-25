@@ -56,13 +56,18 @@ const version = d => [d.commit?.slice(0, 7), d.tag].filter(Boolean).join(' · ')
 let timer, view = 0; // view cambia al navegar y descarta respuestas de la vista anterior
 function show(...els) { app.replaceChildren(...els.filter(Boolean)); }
 
+let me = null;
+const ROLES = { viewer: 'Lector', operator: 'Operador', admin: 'Administrador' };
+const can = role => { const o = ['viewer', 'operator', 'admin']; return o.indexOf(me?.role) >= o.indexOf(role); };
+
 function showLogin() {
-  clearTimeout(timer); view++; bar.hidden = true;
+  clearTimeout(timer); view++; me = null; bar.hidden = true;
+  const user = h('input', { name: 'username', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', required: true });
   const pw = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true });
   show(h('div', { cls: 'login' }, h('h1', {}, 'Muelle'),
-    h('form', { onsubmit: act(async () => { await call('POST', '/login', { password: pw.value }); route(); }) },
-      h('label', {}, 'Contraseña', pw), h('button', { cls: 'primary' }, 'Entrar'))));
-  pw.focus();
+    h('form', { onsubmit: act(async () => { await call('POST', '/login', { username: user.value, password: pw.value }); route(); }) },
+      h('label', {}, 'Usuario', user), h('label', {}, 'Contraseña', pw), h('button', { cls: 'primary' }, 'Entrar'))));
+  user.focus();
 }
 
 async function deploy(name, body = {}) {
@@ -77,12 +82,12 @@ async function stacksView(v) {
   const busy = stacks.some(s => active(s.last));
   show(
     h('div', { cls: 'head' }, h('h1', { cls: 'grow' }, 'Stacks'),
-      repos.length > 0 && h('button', { onclick: act(async () => {
+      can('operator') && repos.length > 0 && h('button', { onclick: act(async () => {
         const rs = await Promise.allSettled(repos.map(r => call('POST', `/repos/${r.id}/check`)));
         const bad = rs.find(r => r.status === 'rejected');
         toast(bad ? bad.reason.message : 'Repositorios comprobados'); route();
       }) }, 'Buscar cambios'),
-      h('a', { cls: 'button', href: '#/repos' }, 'Añadir stacks')),
+      can('admin') && h('a', { cls: 'button', href: '#/repos' }, 'Añadir stacks')),
     warning && h('div', { cls: 'notice bad' }, warning),
     ...repos.filter(r => r.lastError).map(r => h('div', { cls: 'notice' }, `${r.url}: ${r.lastError}`)),
     stacks.length ? h('div', { cls: 'list' }, stacks.map(s => h('div', { cls: 'row stack' },
@@ -93,10 +98,10 @@ async function stacksView(v) {
         h('div', { cls: 'clip', title: s.last.error || s.last.message }, s.last.error || s.last.message || '…'),
         h('small', {}, [ago(s.last.finished ?? s.last.created), version(s.last), s.pending && 'cambios sin desplegar'].filter(Boolean).join(' · ')),
       ] : h('small', {}, s.file)),
-      h('div', { cls: 'actions' }, h('button', { cls: s.pending ? 'primary' : '', disabled: active(s.last), onclick: act(() => deploy(s.name)) }, 'Desplegar')),
+      h('div', { cls: 'actions' }, can('operator') && h('button', { cls: s.pending ? 'primary' : '', disabled: active(s.last), onclick: act(() => deploy(s.name)) }, 'Desplegar')),
     ))) : h('div', { cls: 'list empty' }, h('h2', {}, 'Todavía no hay stacks'),
-      h('p', { cls: 'muted' }, 'Añade un repositorio Git con ficheros compose y elige cuáles quieres gestionar desde aquí.'),
-      h('a', { cls: 'button', href: '#/repos' }, 'Añadir un repositorio')));
+      h('p', { cls: 'muted' }, can('admin') ? 'Añade un repositorio Git con ficheros compose y elige cuáles quieres gestionar desde aquí.' : 'Un administrador tiene que añadirlos.'),
+      can('admin') && h('a', { cls: 'button', href: '#/repos' }, 'Añadir un repositorio')));
   timer = setTimeout(() => refresh(stacksView, v), busy ? 2000 : 15000);
 }
 
@@ -115,17 +120,18 @@ async function stackView(v, name) {
   show(
     h('div', { cls: 'head' },
       h('div', { cls: 'grow' }, h('h1', {}, name), h('span', { cls: 'muted mono' }, s.file)),
-      h('button', { onclick: act(async () => {
+      can('operator') && h('button', { onclick: act(async () => {
         out.replaceChildren(h('pre', {}, 'Simulando…'));
         const r = await call('POST', `/stacks/${name}/preview`);
         out.replaceChildren(h('p', { cls: 'help' }, 'Simulación: no se ha tocado ningún contenedor ni descargado ninguna imagen.'), h('pre', {}, r.output));
       }) }, 'Simular'),
-      h('button', { onclick: act(async () => {
+      can('operator') && h('button', { onclick: act(async () => {
         const r = await call('GET', `/stacks/${name}/logs`);
         out.replaceChildren(h('pre', {}, r.output || 'Sin registros.')); out.firstChild.scrollTop = 1e9;
       }) }, 'Ver logs'),
-      h('button', { cls: 'primary', onclick: act(() => deploy(name)) }, 'Desplegar')),
+      can('operator') && h('button', { cls: 'primary', onclick: act(() => deploy(name)) }, 'Desplegar')),
     out, live,
+    ...(can('admin') ? [
     h('h2', {}, 'Configuración'),
     h('form', { onsubmit: act(async () => {
       await call('PUT', '/stacks/' + name, { env: env.value, tagVar: tagVar.value, autoDeploy: auto.checked });
@@ -145,7 +151,7 @@ async function stackView(v, name) {
     h('button', { cls: 'danger', onclick: act(async () => {
       if (!confirm(`¿Quitar ${name} de Muelle? Se pierde su historial y sus variables, pero los contenedores siguen funcionando.`)) return;
       await call('DELETE', '/stacks/' + name); location.hash = '#/';
-    }) }, 'Quitar stack'));
+    }) }, 'Quitar stack')] : []));
   liveView(v, name, live, data, {});
 }
 
@@ -190,11 +196,11 @@ function paintLive(name, el, data, logs, toggle) {
     data.deployments.length ? h('div', { cls: 'list' }, data.deployments.map(d => h('div', { cls: 'row deploy' },
       h('span', { cls: 'muted' }, '#' + d.id), statusOf(d),
       h('div', { cls: 'info' }, h('div', { cls: 'clip', title: d.message }, d.message || '…'),
-        h('small', {}, [TRIGGER[d.trigger] + (d.rollbackOf ? ` a #${d.rollbackOf}` : ''), version(d)].filter(Boolean).join(' · ')),
+        h('small', {}, [TRIGGER[d.trigger] + (d.rollbackOf ? ` a #${d.rollbackOf}` : '') + (d.user ? ` por ${d.user}` : ''), version(d)].filter(Boolean).join(' · ')),
         d.error && h('small', {}, d.error)),
       h('small', {}, ago(d.finished ?? d.created)),
       h('div', { cls: 'actions' },
-        d.status === 'success' && d.id !== current?.id && h('button', { onclick: act(async () => {
+        can('operator') && d.status === 'success' && d.id !== current?.id && h('button', { onclick: act(async () => {
           if (confirm(`¿Volver ${name} al despliegue #${d.id}? Se usan el compose y las imágenes de entonces. Los datos y las variables de Muelle no cambian.`)) await deploy(name, { rollbackOf: d.id });
         }) }, 'Volver a este'),
         d.started && h('button', { cls: 'quiet', 'aria-expanded': String(logs.open === d.id), onclick: act(() => toggleLog(d.id)) }, 'Registro')),
@@ -267,14 +273,80 @@ function repoPanel(r) {
       h('button', { onclick: act(async () => copy(r.hookSecret)) }, 'Copiar secreto')));
 }
 
+// ---- Usuarios ----
+const roleSelect = role => { const el = h('select', {}, Object.entries(ROLES).map(([k, v]) => h('option', { value: k }, v))); el.value = role; return el; };
+
+async function usersView(v) {
+  const users = await call('GET', '/users');
+  if (v !== view) return;
+  const name = h('input', { required: true, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' });
+  const pw = h('input', { type: 'password', required: true, minlength: '12', autocomplete: 'new-password' });
+  const role = roleSelect('viewer');
+  show(h('div', { cls: 'head' }, h('h1', {}, 'Usuarios')),
+    h('div', { cls: 'list' }, users.map(u => {
+      const save = async change => {
+        try { await call('PUT', '/users/' + u.id, { role: u.role, disabled: u.disabled, ...change }); } finally { me = null; route(); }
+      };
+      const sel = roleSelect(u.role);
+      sel.setAttribute('aria-label', 'Rol de ' + u.username);
+      sel.onchange = () => save({ role: sel.value }).catch(e => toast(e.message));
+      return h('div', { cls: 'row user' },
+        h('div', {}, h('strong', {}, u.username), u.id === me.id && ' (tú)',
+          h('small', {}, u.lastLogin ? 'Último acceso ' + ago(u.lastLogin) : 'Nunca ha entrado')),
+        badge(u.disabled ? 'Desactivado' : 'Activo', u.disabled ? 'none' : 'ok'), h('div', { cls: 'info' }, sel),
+        h('div', { cls: 'actions' },
+          u.id !== me.id && h('button', { onclick: act(() => passwordFor(u)) }, 'Contraseña'),
+          u.id !== me.id && h('button', { onclick: act(() => save({ disabled: !u.disabled })) }, u.disabled ? 'Activar' : 'Desactivar'),
+          u.id !== me.id && h('button', { cls: 'danger', onclick: act(async () => {
+            if (confirm(`¿Eliminar a ${u.username}?`)) { await call('DELETE', '/users/' + u.id); route(); }
+          }) }, 'Eliminar')));
+    })),
+    h('h2', {}, 'Añadir usuario'),
+    h('form', { onsubmit: act(async () => {
+      await call('POST', '/users', { username: name.value, password: pw.value, role: role.value }); toast('Usuario añadido'); route();
+    }) },
+      h('div', { cls: 'fields' }, h('label', {}, 'Usuario', name), h('label', {}, 'Rol', role)),
+      h('label', {}, 'Contraseña inicial', h('small', {}, 'Al menos 12 caracteres. Podrá cambiarla en su cuenta.'), pw),
+      h('p', { cls: 'help' }, 'Lector: ve el estado y el historial. Operador: además despliega, vuelve atrás y lee los logs. Administrador: además gestiona stacks, variables, repositorios y usuarios.'),
+      h('button', { cls: 'primary' }, 'Añadir')));
+}
+
+function passwordFor(u) {
+  const pw = h('input', { type: 'password', required: true, minlength: '12', autocomplete: 'new-password' });
+  const dlg = h('dialog', { onclose: () => dlg.remove(), 'aria-label': 'Cambiar contraseña' }, h('form', { onsubmit: act(async () => {
+    await call('PUT', '/users/' + u.id, { role: u.role, disabled: u.disabled, password: pw.value }); dlg.close(); toast('Contraseña cambiada. Se han cerrado sus sesiones.');
+  }) }, h('label', {}, `Nueva contraseña para ${u.username}`, h('small', {}, 'Al menos 12 caracteres.'), pw),
+    h('div', { cls: 'actions' }, h('button', { cls: 'primary' }, 'Cambiar'), h('button', { type: 'button', onclick: () => dlg.close() }, 'Cancelar'))));
+  document.body.append(dlg); dlg.showModal();
+}
+
+async function accountView() {
+  const cur = h('input', { type: 'password', required: true, autocomplete: 'current-password' });
+  const pw = h('input', { type: 'password', required: true, minlength: '12', autocomplete: 'new-password' });
+  const user = h('input', { value: me.username, autocomplete: 'username', hidden: true });
+  show(h('div', { cls: 'head' }, h('div', {}, h('h1', {}, me.username), h('span', { cls: 'muted' }, ROLES[me.role]))),
+    h('h2', {}, 'Cambiar contraseña'),
+    h('form', { onsubmit: act(async ev => {
+      const f = ev.target; await call('PUT', '/me/password', { current: cur.value, new: pw.value }); f.reset(); toast('Contraseña cambiada. Se han cerrado tus otras sesiones.');
+    }) }, user, h('label', {}, 'Contraseña actual', cur), h('label', {}, 'Contraseña nueva', h('small', {}, 'Al menos 12 caracteres.'), pw), h('button', { cls: 'primary' }, 'Cambiar')));
+}
+
 // ---- Rutas ----
-function route() {
+async function route() {
   clearTimeout(timer);
-  const v = ++view, [, page, arg] = location.hash.split('/');
-  bar.hidden = false;
-  for (const a of document.querySelectorAll('nav a')) a.toggleAttribute('aria-current', (a.hash === '#/repos') === (page === 'repos'));
-  const fn = page === 'stack' && arg ? stackView : page === 'repos' ? reposView : stacksView;
-  fn(v, arg).catch(e => { if (v === view) show(h('div', { cls: 'notice bad' }, e.message)); });
+  const v = ++view, [, page = '', arg] = location.hash.split('/');
+  try {
+    me ??= await call('GET', '/me');
+    if (v !== view) return;
+    bar.hidden = false;
+    const acc = document.getElementById('account'); acc.textContent = me.username;
+    for (const a of document.querySelectorAll('nav a')) {
+      a.hidden = a.classList.contains('admin') && !can('admin');
+      a.toggleAttribute('aria-current', a.hash === '#/' + (page === 'stack' ? '' : page));
+    }
+    const fn = page === 'stack' && arg ? stackView : page === 'repos' ? reposView : page === 'users' ? usersView : page === 'account' ? accountView : stacksView;
+    await fn(v, arg);
+  } catch (e) { if (v === view) show(h('div', { cls: 'notice bad' }, e.message)); }
 }
 document.getElementById('logout').onclick = async () => { await call('POST', '/logout').catch(() => {}); showLogin(); };
 addEventListener('hashchange', route);

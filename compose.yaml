@@ -4,8 +4,16 @@ services:
     image: ghcr.io/carlescs/muelle:${MUELLE_VERSION:-latest}
     container_name: muelle
     restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
     environment:
-      MUELLE_PASSWORD: ${MUELLE_PASSWORD:?Define MUELLE_PASSWORD en .env, de al menos 12 caracteres}
+      # Contraseña inicial del usuario admin. Después de crearlo ya no se usa.
+      MUELLE_PASSWORD: ${MUELLE_PASSWORD:-}
+      PGHOST: db
+      PGDATABASE: muelle
+      PGUSER: muelle
+      PGPASSWORD: ${MUELLE_DB_PASSWORD:?Define MUELLE_DB_PASSWORD en .env}
       MUELLE_DATA_DIR: ${VOLUME1_PATH:-/volume1}/docker/muelle/data
       MUELLE_POLL_INTERVAL: ${MUELLE_POLL_INTERVAL:-2m}
       TZ: ${TZ:-Europe/Madrid}
@@ -17,6 +25,7 @@ services:
     ports:
       - "${MUELLE_PORT:-8085}:8080" # interfaz, solo red local
     networks:
+      - default
       - traefik-net
     labels:
       # Traefik publica solo los webhooks (8081), no la interfaz.
@@ -27,6 +36,26 @@ services:
       - "traefik.http.routers.muelle-hooks.entrypoints=websecure"
       - "traefik.http.routers.muelle-hooks.service=muelle-hooks"
       - "traefik.http.routers.muelle-hooks.tls.certresolver=myresolver"
+
+  # Base de datos propia, no la del stack postgres: Muelle tiene que seguir en pie
+  # cuando ese stack se despliega o se rompe.
+  db:
+    image: postgres:18-alpine
+    container_name: muelle-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: muelle
+      POSTGRES_USER: muelle
+      POSTGRES_PASSWORD: ${MUELLE_DB_PASSWORD:?Define MUELLE_DB_PASSWORD en .env}
+    volumes:
+      - ${VOLUME1_PATH:-/volume1}/docker/muelle/db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "muelle", "-d", "muelle"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks:
+      - default
 
 networks:
   traefik-net:

@@ -65,6 +65,7 @@ func (e *Engine) work(ctx context.Context) {
 	for {
 		var next *Deployment
 		err := e.store.update(func(st *State) error {
+			next = nil
 			for _, d := range st.Deployments {
 				if d.Status == Queued {
 					d.Status, d.Started = Running, time.Now()
@@ -92,14 +93,27 @@ func (e *Engine) work(ctx context.Context) {
 		if ctx.Err() != nil {
 			return // queda en "running" y al arrancar se marcará como interrumpido
 		}
-		err = e.store.update(func(st *State) error {
-			if d := st.deployment(next.ID); d != nil {
-				*d = *next
+		e.saveResult(ctx, next)
+	}
+}
+
+// saveResult insiste hasta guardar el resultado: el despliegue ya está hecho.
+func (e *Engine) saveResult(ctx context.Context, res *Deployment) {
+	for {
+		err := e.store.update(func(st *State) error {
+			if d := st.deployment(res.ID); d != nil {
+				*d = *res
 			}
 			return nil
 		})
-		if err != nil {
-			log.Printf("no se puede guardar el resultado de #%d: %v", next.ID, err)
+		if err == nil {
+			return
+		}
+		log.Printf("resultado de #%d: %v; se reintenta", res.ID, err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(5 * time.Second):
 		}
 	}
 }
