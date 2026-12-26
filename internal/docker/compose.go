@@ -31,11 +31,17 @@ func (c Compose) args(args ...string) []string {
 // Config es la parte que interesa del compose ya resuelto.
 type Config struct {
 	Services map[string]struct {
-		Build    any
-		Provider any
-		Volumes  []struct{ Type, Source string }
-		Configs  []struct{ Source string }
-		Secrets  []struct{ Source string }
+		Build         any
+		Provider      any
+		Volumes       []struct{ Type, Source string }
+		Configs       []struct{ Source string }
+		Secrets       []struct{ Source string }
+		Labels        map[string]string
+		DependsOn     map[string]any `json:"depends_on"`
+		ContainerName string         `json:"container_name"`
+		Ports         []struct{ Published string }
+		Scale         *int
+		Deploy        struct{ Replicas *int }
 	}
 	Configs map[string]struct{ File string }
 	Secrets map[string]struct{ File string }
@@ -58,7 +64,17 @@ func (c Compose) Config(ctx context.Context) (cfg Config, err error) {
 			return cfg, fmt.Errorf("el servicio %s usa «provider», que Muelle no admite", name)
 		}
 	}
-	return cfg, nil
+	return cfg, cfg.checkRolling()
+}
+
+// Builds indica si algún servicio se construye desde el repositorio.
+func (cfg Config) Builds() bool {
+	for _, s := range cfg.Services {
+		if s.Build != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // Mounted devuelve las rutas del host que cada servicio monta desde ficheros.

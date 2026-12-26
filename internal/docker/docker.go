@@ -41,6 +41,7 @@ func (d *Client) output(ctx context.Context, args ...string) ([]byte, error) {
 
 // Container es el estado de un contenedor de un proyecto.
 type Container struct {
+	ID       string `json:"-"`
 	Name     string `json:"name"`
 	Service  string `json:"service"`
 	Image    string `json:"image"`
@@ -70,6 +71,7 @@ func (d *Client) Containers(ctx context.Context, project string) ([]Container, e
 		return nil, err
 	}
 	var raw []struct {
+		ID           string `json:"Id"`
 		Name, Image  string
 		RestartCount int
 		State        struct {
@@ -86,7 +88,7 @@ func (d *Client) Containers(ctx context.Context, project string) ([]Container, e
 		return nil, err
 	}
 	for _, r := range raw {
-		c := Container{Name: strings.TrimPrefix(r.Name, "/"), Service: r.Config.Labels["com.docker.compose.service"],
+		c := Container{ID: r.ID, Name: strings.TrimPrefix(r.Name, "/"), Service: r.Config.Labels["com.docker.compose.service"],
 			Image: r.Config.Image, State: r.State.Status, ExitCode: r.State.ExitCode, Restarts: r.RestartCount,
 			Started: r.State.StartedAt, imageID: r.Image}
 		if r.State.Health != nil {
@@ -120,6 +122,11 @@ func (c Container) verdict() (ok bool, problem string) {
 // WaitHealthy espera a que todo esté en marcha y siga así durante `stable`.
 // `compose up --wait` no sirve: falla con contenedores de un solo uso.
 func (d *Client) WaitHealthy(ctx context.Context, project string, timeout, stable time.Duration) error {
+	return d.wait(ctx, project, func(Container) bool { return true }, Container.verdict, timeout, stable)
+}
+
+// wait espera a que check apruebe durante `stable` todos los contenedores que elige pick.
+func (d *Client) wait(ctx context.Context, project string, pick func(Container) bool, check func(Container) (bool, string), timeout, stable time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	var okSince time.Time
 	var restarts int
@@ -128,13 +135,14 @@ func (d *Client) WaitHealthy(ctx context.Context, project string, timeout, stabl
 		if err != nil {
 			return err
 		}
+		cs = slices.DeleteFunc(cs, func(c Container) bool { return !pick(c) })
 		if len(cs) == 0 {
 			return fmt.Errorf("no hay ningún contenedor del proyecto %s", project)
 		}
 		problem, sum := "", 0
 		for _, c := range cs {
 			sum += c.Restarts
-			if ok, p := c.verdict(); !ok && problem == "" {
+			if ok, p := check(c); !ok && problem == "" {
 				problem = p
 			}
 		}
