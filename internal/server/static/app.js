@@ -391,10 +391,12 @@ async function route() {
     if (v !== view) return;
     bar.hidden = false;
     const acc = document.getElementById('account'); acc.textContent = me.username;
-    for (const a of document.querySelectorAll('nav a')) {
-      a.hidden = a.classList.contains('admin') && !can('admin');
-      a.toggleAttribute('aria-current', a.hash === '#/' + (page === 'stack' ? '' : page));
+    const settings = document.getElementById('settings');
+    settings.hidden = !can('admin');
+    for (const a of [...document.querySelectorAll('nav a'), acc]) {
+      if (a.hash === '#/' + (page === 'stack' ? '' : page)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     }
+    if (settings.querySelector('[aria-current]')) settings.open = true;
     const fn = page === 'stack' && arg ? stackView : page === 'repos' ? reposView : page === 'users' ? usersView : page === 'account' ? accountView : page === 'setup' ? setupView : stacksView;
     await fn(v, arg, id);
   } catch (e) { if (v === view) show(h('div', { cls: 'notice bad' }, e.message)); }
