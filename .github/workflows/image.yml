@@ -4,6 +4,7 @@ name: Imagen
 #   - push a main: latest y sha-<commit>
 #   - tag vX.Y.Z: X.Y.Z y X.Y
 # En los pull requests solo se prueba y se construye.
+# Lydius analiza el código y la cobertura de las pruebas en main y en los pull requests.
 on:
   push:
     branches: [main]
@@ -34,7 +35,75 @@ jobs:
         working-directory: web
         run: npm ci --ignore-scripts && npm run build && git diff --exit-code -- ../internal/server/static/style.css
       - run: go vet ./...
-      - run: go test -race -timeout 5m ./... # incluye despliegues con Docker real
+      # Incluye despliegues con Docker real. -coverpkg cuenta también el código que ejercitan las
+      # pruebas de otros paquetes.
+      - run: go test -race -timeout 5m -coverpkg=./... -coverprofile=coverage.out ./...
+      # Lydius no lee el formato de Go. testkit solo son utilidades de las pruebas.
+      - name: Cobertura en formato Cobertura
+        run: |
+          go tool cover -func=coverage.out | tail -n 1
+          go run github.com/boumenot/gocover-cobertura@v1.6.0 -ignore-dirs 'internal/testkit$' < coverage.out > coverage.cobertura.xml
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: coverage.cobertura.xml
+          if-no-files-found: error
+          retention-days: 1
+
+  # Necesita el secreto LYDIUS_TOKEN (el token de CI del proyecto en Lydius). Sin él, como en los
+  # pull requests de forks y de Dependabot, no hace nada. En los pull requests, no superar el
+  # control de calidad hace fallar el job; en main solo se avisa y la imagen se publica igual.
+  lydius:
+    name: Análisis de Lydius
+    needs: test
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      checks: write # el check de Lydius, con anotaciones
+      pull-requests: write # el resumen y los comentarios
+    steps:
+      - name: Comprueba si hay token
+        id: token
+        env:
+          LYDIUS_TOKEN: ${{ secrets.LYDIUS_TOKEN }}
+        run: |
+          if [ -n "$LYDIUS_TOKEN" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=Sin análisis de Lydius::Esta ejecución no tiene el secreto LYDIUS_TOKEN."
+          fi
+      # Con todo el historial: la cobertura del código nuevo se compara con el commit del análisis anterior.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.token.outputs.present == 'true'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.token.outputs.present == 'true'
+        with:
+          name: coverage
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        if: steps.token.outputs.present == 'true'
+        with:
+          dotnet-version: 11.0.x
+      # La última versión publicada, como la del servidor.
+      - name: Instala la CLI de Lydius
+        if: steps.token.outputs.present == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo carlescs/lydius --pattern 'Lydius.Cli.*.nupkg' --dir "$RUNNER_TEMP/lydius-cli"
+          dotnet tool install --global Lydius.Cli --add-source "$RUNNER_TEMP/lydius-cli"
+      - name: Analiza
+        if: steps.token.outputs.present == 'true'
+        continue-on-error: ${{ github.event_name != 'pull_request' }}
+        env:
+          LYDIUS_SERVER_URL: https://lydius.carlescs.synology.me
+          LYDIUS_TOKEN: ${{ secrets.LYDIUS_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: lydius scan --path . --coverage coverage.cobertura.xml
 
   image:
     needs: test
