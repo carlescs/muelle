@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -244,14 +245,29 @@ func (d *Client) Projects(ctx context.Context) map[string]bool {
 	return set
 }
 
+var etcMount = regexp.MustCompile(`/containers/([0-9a-f]{64})/\S+ /etc/(?:hostname|hosts|resolv\.conf) `)
+
+// containerID saca el ID del propio contenedor de /proc/self/mountinfo. El hostname no es fiable:
+// quien recrea el contenedor copiando su configuración conserva el ID del anterior.
+func containerID(mountinfo string) string {
+	if m := etcMount.FindStringSubmatch(mountinfo); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
 // MountWarning comprueba que la carpeta de datos tenga la misma ruta dentro y fuera
 // del contenedor; si no, los volúmenes relativos apuntarían a carpetas equivocadas del NAS.
 func (d *Client) MountWarning(ctx context.Context) string {
 	if _, err := os.Stat("/.dockerenv"); err != nil {
 		return ""
 	}
-	host, _ := os.Hostname()
-	out, err := d.output(ctx, "inspect", "--type", "container", "--format", "{{json .Mounts}}", host)
+	info, _ := os.ReadFile("/proc/self/mountinfo")
+	id := containerID(string(info))
+	if id == "" {
+		id, _ = os.Hostname()
+	}
+	out, err := d.output(ctx, "inspect", "--type", "container", "--format", "{{json .Mounts}}", id)
 	if err != nil {
 		return "No se puede hablar con Docker: " + err.Error()
 	}

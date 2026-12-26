@@ -55,3 +55,15 @@ func TestRollingOrder(t *testing.T) {
 		t.Error("réplicas mal leídas")
 	}
 }
+
+func TestContainerID(t *testing.T) {
+	id, other := strings.Repeat("a1", 32), strings.Repeat("b2", 32)
+	info := "700 600 0:40 /@syno/@docker/containers/" + other + "/data /volume1/x rw - btrfs /dev/md2 rw\n" +
+		"701 600 0:40 /@syno/@docker/containers/" + id + "/hostname /etc/hostname rw,relatime - btrfs /dev/md2 rw\n"
+	if got := containerID(info); got != id {
+		t.Error(got)
+	}
+	if got := containerID("22 28 0:21 / /proc rw - proc proc rw\n"); got != "" {
+		t.Error(got)
+	}
+}
