@@ -109,6 +109,7 @@ func serve() error {
 	var wg sync.WaitGroup
 	wg.Go(func() { engine.Work(ctx) })
 	wg.Go(func() { engine.Poll(ctx, every) })
+	wg.Go(func() { engine.WatchContainers(ctx) })
 
 	ui := srv.UI()
 	if env("MUELLE_BLOCK_CONTAINERS", "false") == "true" {

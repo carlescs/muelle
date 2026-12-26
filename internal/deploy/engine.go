@@ -133,6 +133,7 @@ func (e *Engine) execute(ctx context.Context, d *model.Deployment) {
 	if err == nil {
 		defer f.Close()
 		dctx, cancel := context.WithTimeout(ctx, e.deployTimeout)
+		go e.followLog(dctx, f, d.ID)
 		err = e.deploy(dctx, d, f)
 		cancel()
 	}

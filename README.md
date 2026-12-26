@@ -8,6 +8,7 @@ Despliega stacks de Docker Compose desde Git en un NAS Synology. Dos contenedore
 - **Comprueba el resultado.** Un despliegue solo es correcto si los contenedores arrancan, superan su healthcheck y no se reinician.
 - **Sin corte, si lo pides.** El contenedor antiguo sigue sirviendo hasta que el nuevo [supera su healthcheck](#actualizar-sin-corte).
 - **Usuarios y roles.** Cada despliegue manual guarda quién lo lanzó.
+- **En tiempo real.** El estado, los contenedores y el registro se actualizan solos en cuanto cambian.
 - **Simulación.** Enseña qué contenedores se crearían o recrearían, sin tocarlos.
 
 ## Instalar en el NAS
@@ -157,6 +158,8 @@ La interfaz necesita HTTPS: la cookie de sesión es `Secure` y con `http://<ip-d
 - **Traefik**, en la red `traefik-net`: un router con TLS hacia `muelle`, puerto 8080.
 - **Proxy inverso de DSM** (*Portal de inicio de sesión › Avanzado › Proxy inverso*): de `https://muelle.tudominio` a `http://localhost:8085`.
 
+La web recibe los cambios por una conexión que se queda abierta (`/api/events`, *Server-Sent Events*). Los dos proxys la admiten sin configurar nada. Si otro la corta o la retiene, la web pregunta cada pocos segundos.
+
 Con `MUELLE_BIND=127.0.0.1` en `.env`, el puerto 8085 deja de estar abierto en la red. No lo pongas si tu proxy entra por `<ip-del-nas>:8085`.
 
 ## Límites
@@ -186,6 +189,7 @@ Cada push a `main` publica `ghcr.io/carlescs/muelle:latest` y `:sha-<commit>`, p
 cmd/muelle/        arranque, configuración y órdenes de consola
 internal/
   model/           tipos y reglas sin dependencias externas
+  events/          avisos de cambios para la interfaz
   store/           PostgreSQL y migraciones (migrations/*.sql)
   auth/            usuarios, contraseñas y sesiones
   git/, docker/    clientes de los programas git y docker
@@ -196,7 +200,7 @@ internal/
 web/               fuente de los estilos (Tailwind)
 ```
 
-Las dependencias van en un solo sentido: `server` → `deploy` → `store`, `git`, `docker` → `model`. Para cambiar la base de datos, añade otro fichero `.sql`; no edites los ya publicados.
+Las dependencias van en un solo sentido: `server` → `deploy` → `store`, `git`, `docker` → `model`; `events` no depende de ninguno. Para cambiar la base de datos, añade otro fichero `.sql`; no edites los ya publicados.
 
 ## Desarrollo
 

@@ -108,6 +108,7 @@ func (s *Server) UI() http.Handler {
 			return h(w, r.WithContext(context.WithValue(r.Context(), userKey{}, u)))
 		}))
 	}
+	mux.HandleFunc("GET /api/events", s.events)
 	handle("POST /api/logout", auth.Viewer, s.logout)
 	handle("GET /api/me", auth.Viewer, s.me)
 	handle("PUT /api/me/password", auth.Viewer, s.changePassword)

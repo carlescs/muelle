@@ -8,10 +8,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/carlescs/muelle/internal/events"
 	"github.com/carlescs/muelle/internal/model"
 	"github.com/carlescs/muelle/internal/testkit"
 )
@@ -195,5 +197,38 @@ func TestDockerBuildRollback(t *testing.T) {
 	back := deploy(f, model.Deployment{Stack: n, RollbackOf: first.ID})
 	if env := inspect(t, n+"-app-1", "{{.Config.Env}}"); back.Status != model.Success || !strings.Contains(env, "V=1") {
 		t.Fatalf("%+v %s", back, env)
+	}
+}
+
+func TestEventsWhileDeploying(t *testing.T) {
+	const name = "muelletest-events"
+	f := dockerFixture(t, name, map[string]string{"events/compose.yaml": "services:\n  app:\n    image: busybox\n    command: sleep 600\n    healthcheck:\n      test: [\"CMD\", \"true\"]\n      interval: 1s\n"})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { f.Engine.WatchContainers(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	time.Sleep(time.Second) // docker events tarda un poco en conectarse
+
+	sub := f.Engine.Store.Events.Subscribe()
+	defer sub.Close()
+	if d := deploy(f, model.Deployment{Stack: name}); d.Status != model.Success {
+		t.Fatal(d.Error)
+	}
+	got := sub.Take()
+	for _, want := range []string{events.State, events.Log(1), events.Containers(name)} {
+		if !slices.Contains(got, want) {
+			t.Errorf("falta %s en %v", want, got)
+		}
+	}
+	// Los healthchecks que se repiten sin cambiar de resultado no avisan.
+	time.Sleep(2500 * time.Millisecond)
+	if got := sub.Take(); len(got) != 0 {
+		t.Errorf("avisos sin cambios: %v", got)
+	}
+	// Un contenedor que se detiene sin pasar por Muelle, sí.
+	testkit.Must(t, exec.Command("docker", "kill", name+"-app-1").Run())
+	time.Sleep(time.Second)
+	if got := sub.Take(); !slices.Equal(got, []string{events.Containers(name)}) {
+		t.Errorf("al detenerlo: %v", got)
 	}
 }
