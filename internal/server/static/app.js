@@ -64,7 +64,7 @@ const can = role => { const o = ['viewer', 'operator', 'admin']; return o.indexO
 const needsHTTPS = () => !isSecureContext && h('div', { cls: 'notice bad' }, 'Abre Muelle con https://. Sin cifrar, el navegador no guarda la sesión y no podrás entrar.');
 
 async function showLogin() {
-  clearTimeout(timer); const v = ++view; me = null; bar.hidden = true;
+  clearTimeout(timer); const v = ++view; me = null; menuPage = null; bar.hidden = true;
   const { needed } = await call('GET', '/setup/status').catch(() => ({}));
   if (v !== view) return;
   if (needed) return setupUser();
@@ -375,7 +375,8 @@ async function accountView() {
   const cur = h('input', { type: 'password', required: true, autocomplete: 'current-password' });
   const pw = h('input', { type: 'password', required: true, minlength: '12', autocomplete: 'new-password' });
   const user = h('input', { value: me.username, autocomplete: 'username', hidden: true });
-  show(h('div', { cls: 'head' }, h('div', {}, h('h1', {}, me.username), h('span', { cls: 'muted' }, ROLES[me.role]))),
+  show(h('div', { cls: 'head' }, h('div', {}, h('h1', {}, me.username), h('span', { cls: 'muted' }, ROLES[me.role])),
+      h('button', { cls: 'ml-auto md:hidden', onclick: act(logout) }, 'Salir')),
     h('h2', {}, 'Cambiar contraseña'),
     h('form', { onsubmit: act(async ev => {
       const f = ev.target; await call('PUT', '/me/password', { current: cur.value, new: pw.value }); f.reset(); toast('Contraseña cambiada. Se han cerrado tus otras sesiones.');
@@ -390,17 +391,28 @@ async function route() {
     me ??= await call('GET', '/me');
     if (v !== view) return;
     bar.hidden = false;
-    const acc = document.getElementById('account'); acc.textContent = me.username;
-    const settings = document.getElementById('settings');
-    settings.hidden = !can('admin');
-    for (const a of [...document.querySelectorAll('nav a'), acc]) {
+    document.getElementById('avatar').textContent = me.username[0];
+    document.getElementById('account-name').textContent = me.username;
+    document.getElementById('account-role').textContent = ROLES[me.role];
+    settingsOpen.hidden = submenu.hidden = !can('admin');
+    for (const a of bar.querySelectorAll('.nav-item[href]')) {
       if (a.hash === '#/' + (page === 'stack' ? '' : page)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     }
-    if (settings.querySelector('[aria-current]')) settings.open = true;
+    if (menuPage !== page) { menuPage = page; showSettings(can('admin') && !!submenu.querySelector('[aria-current]')); }
     const fn = page === 'stack' && arg ? stackView : page === 'repos' ? reposView : page === 'users' ? usersView : page === 'account' ? accountView : page === 'setup' ? setupView : stacksView;
     await fn(v, arg, id);
   } catch (e) { if (v === view) show(h('div', { cls: 'notice bad' }, e.message)); }
 }
-document.getElementById('logout').onclick = async () => { await call('POST', '/logout').catch(() => {}); showLogin(); };
+async function logout() { await call('POST', '/logout').catch(() => {}); await showLogin(); }
+document.getElementById('logout').onclick = logout;
+
+// Los ajustes entran deslizándose en el sitio del menú principal.
+const menu = document.getElementById('menu'), submenu = document.getElementById('submenu');
+const settingsOpen = document.getElementById('settings-open'), settingsBack = document.getElementById('settings-back');
+let menuPage; // página para la que se eligió el menú: al repintarla se respeta lo que haya abierto el usuario
+function showSettings(open) { menu.toggleAttribute('data-settings', open); settingsOpen.setAttribute('aria-expanded', String(open)); }
+// El botón pulsado desaparece: el foco pasa al equivalente. Sin preventScroll, el navegador movería el panel de golpe.
+settingsOpen.onclick = () => { showSettings(true); settingsBack.focus({ preventScroll: true }); };
+settingsBack.onclick = () => { showSettings(false); settingsOpen.focus({ preventScroll: true }); };
 addEventListener('hashchange', route);
 route();

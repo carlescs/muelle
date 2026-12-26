@@ -1,0 +1,114 @@
+/* Fuente de internal/server/static/style.css. Tras cambiar esto, o las clases de index.html
+   y app.js, ejecuta `npm run build` en web/ y sube también el resultado. */
+@import "tailwindcss" source(none);
+@source "../internal/server/static/*.{html,js}";
+
+@theme static {
+  --color-*: initial;
+  --color-bg: #f3f6f6; --color-surface: #fff; --color-ink: #14262b; --color-muted: #566a70; --color-line: #d5dfe0;
+  --color-accent: #0f5b6e; --color-on-accent: #fff; --color-hover: #eaf1f2;
+  --color-ok: #1c6e42; --color-bad: #b3261e; --color-warn: #8a5300; --color-log: #10212a; --color-log-ink: #d9e6e8;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+}
+@layer theme {
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --color-bg: #0e191d; --color-surface: #15242a; --color-ink: #e3ecee; --color-muted: #9ab0b6; --color-line: #294047;
+      --color-accent: #7cc4d4; --color-on-accent: #08242c; --color-hover: #1c3037;
+      --color-ok: #7bcf9f; --color-bad: #ff9a90; --color-warn: #f2b35d; --color-log: #091216;
+    }
+  }
+}
+
+/* Entrada del menú: pestaña con el icono encima en el móvil, fila en el escritorio. */
+@utility nav-item {
+  @apply flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg px-1 text-xs font-medium text-muted no-underline max-md:-outline-offset-2;
+  @apply hover:text-ink aria-[current]:font-semibold aria-[current]:text-accent;
+  @apply md:min-h-10 md:flex-none md:flex-row md:justify-start md:gap-3 md:px-3 md:text-[15px] md:hover:bg-hover md:aria-[current]:bg-hover;
+  @apply [&_svg]:size-6 [&_svg]:shrink-0 md:[&_svg]:size-5;
+}
+
+@layer components {
+/* El menú principal y el de ajustes ocupan la misma celda y se deslizan juntos: en fila en la barra
+   del móvil, en columna en la lateral. El que sale se oculta al terminar, para que no reciba el foco. */
+.menu-panel { grid-area: 1 / 1; display: flex; min-width: 0; transition: translate .25s ease, visibility 0s; }
+#menu[data-settings] .menu-panel:first-child, #menu:not([data-settings]) .menu-panel:last-child { visibility: hidden; transition-delay: 0s, .25s; }
+#menu[data-settings] .menu-panel:first-child { translate: -110%; }
+#menu:not([data-settings]) .menu-panel:last-child { translate: 110%; }
+@media (width >= 48rem) { .menu-panel { flex-direction: column; gap: 4px; } }
+@media (prefers-reduced-motion: reduce) { #menu .menu-panel { transition: none; } }
+
+/* Alto de la barra inferior del móvil; cero cuando el menú va al lado o no se muestra. */
+:root { --tabbar: 0px; }
+@media (width < 48rem) { :root:has(#bar:not([hidden])) { --tabbar: calc(3.5rem + 1px + env(safe-area-inset-bottom)); } }
+body { margin: 0; background: var(--color-bg); color: var(--color-ink); font: 15px/1.5 system-ui, sans-serif; }
+a { color: var(--color-accent); text-decoration: underline; }
+:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+h1 { font-size: 26px; font-weight: 700; line-height: 1.2; margin: 0; letter-spacing: -.01em; }
+h2 { font-size: 17px; font-weight: 700; margin: 36px 0 10px; }
+p { max-width: 68ch; margin: 1em 0; }
+.muted { color: var(--color-muted); }
+.mono { font-family: var(--font-mono); font-size: 13px; overflow-wrap: anywhere; }
+.head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 18px; }
+.head .grow { flex: 1; min-width: 200px; }
+button, .button { font: inherit; font-weight: 600; min-height: 36px; padding: 6px 14px; border-radius: 7px; border: 1px solid var(--color-line); background: var(--color-surface); color: var(--color-ink); cursor: pointer; text-decoration: none; }
+button:hover { background: var(--color-hover); }
+button.primary { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-on-accent); }
+button.primary:hover { filter: brightness(1.1); }
+button.danger { color: var(--color-bad); }
+button.quiet { border-color: transparent; background: none; color: var(--color-muted); }
+button:disabled { opacity: .55; cursor: default; }
+.list { background: var(--color-surface); border: 1px solid var(--color-line); border-radius: 10px; overflow: hidden; }
+.row { display: grid; align-items: center; gap: 4px 16px; padding: 12px 16px; border-top: 1px solid var(--color-line); }
+.row:first-child { border-top: 0; }
+.row.stack { grid-template-columns: minmax(0, 1.2fr) 150px minmax(0, 1.6fr) auto; }
+.row.deploy { grid-template-columns: 52px 130px minmax(0, 1fr) 110px auto; }
+.row.cont { grid-template-columns: minmax(0, 1fr) 150px minmax(0, 1.4fr); }
+.row .name { font-weight: 650; font-size: 16px; color: var(--color-ink); text-decoration: none; }
+.row .name:hover { text-decoration: underline; }
+.row small { display: block; color: var(--color-muted); font-size: 13px; }
+.clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; font-size: 14px; }
+.status::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: currentColor; flex: none; }
+.status.ok { color: var(--color-ok); } .status.bad { color: var(--color-bad); } .status.warn { color: var(--color-warn); } .status.none { color: var(--color-muted); }
+.status.busy { color: var(--color-accent); }
+.status.busy::before { animation: pulse 1s infinite alternate; }
+@keyframes pulse { to { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .status.busy::before { animation: none; } }
+.notice { padding: 12px 16px; border: 1px solid var(--color-warn); color: var(--color-warn); border-radius: 8px; margin-bottom: 18px; overflow-wrap: anywhere; }
+.notice.bad { border-color: var(--color-bad); color: var(--color-bad); }
+pre { background: var(--color-log); color: var(--color-log-ink); padding: 14px 16px; border-radius: 8px; font: 13px/1.55 var(--font-mono); overflow: auto; max-height: 440px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 10px 0; }
+form, .panel { background: var(--color-surface); border: 1px solid var(--color-line); border-radius: 10px; padding: 18px; }
+label { display: block; font-weight: 600; margin-bottom: 14px; }
+label small, .help { display: block; font-weight: 400; color: var(--color-muted); font-size: 13px; max-width: 70ch; }
+input:not([type=checkbox]), textarea, select { display: block; width: 100%; margin-top: 5px; padding: 8px 10px; font: inherit; font-weight: 400; color: var(--color-ink); background: var(--color-bg); border: 1px solid var(--color-line); border-radius: 7px; }
+textarea { font: 13px/1.5 var(--font-mono); min-height: 130px; resize: vertical; }
+label.check { display: flex; gap: 10px; align-items: flex-start; }
+input[type=checkbox] { width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--color-accent); flex: none; }
+.fields { display: grid; grid-template-columns: 2fr 1fr; gap: 0 16px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.scan { display: grid; grid-template-columns: 18px minmax(0, 1fr) minmax(0, 1fr); gap: 4px 14px; align-items: center; padding: 8px 0; border-top: 1px solid var(--color-line); }
+.scan input:not([type=checkbox]) { margin: 0; }
+.login { max-width: 360px; margin: 14vh auto 0; }
+.login h1 { margin-bottom: 18px; }
+details { margin-top: 12px; } summary { cursor: pointer; font-weight: 600; }
+.empty { padding: 44px 24px; text-align: center; }
+.empty p { margin: 6px auto 18px; }
+#toast { position: fixed; z-index: 20; bottom: calc(var(--tabbar) + 22px); left: 50%; transform: translateX(-50%); max-width: min(560px, 92vw); background: var(--color-ink); color: var(--color-bg); padding: 10px 16px; border-radius: 8px; opacity: 0; pointer-events: none; transition: opacity .15s; }
+#toast.on { opacity: 1; }
+.row.user { grid-template-columns: minmax(0, 1fr) 130px 160px 325px; }
+.row.user select { margin: 0; }
+dialog { margin: auto; border: 0; padding: 0; background: none; color: inherit; width: min(420px, 92vw); }
+dialog::backdrop { background: rgb(0 0 0 / .5); }
+@media (max-width: 1100px) {
+  .row.stack, .row.deploy, .row.cont, .row.user { grid-template-columns: minmax(0, 1fr) auto; }
+  .row.stack .info, .row.deploy .info, .row.cont .info, .row.user .info { grid-column: 1 / -1; }
+  .row.stack .actions, .row.deploy .actions, .row.user .actions { grid-column: 1 / -1; }
+}
+@media (width < 48rem) { .fields { grid-template-columns: 1fr; } }
+.log { grid-column: 1 / -1; }
+.setup { max-width: 720px; margin: 0 auto; }
+.setup.narrow { max-width: 440px; margin-top: 6vh; }
+.setup-head { margin-bottom: 20px; }
+.setup-head p { margin: 4px 0; }
+}

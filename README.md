@@ -193,6 +193,7 @@ internal/
   deploy/          cola, despliegue, vuelta atrás y vigilancia de Git
   server/          rutas HTTP, webhooks e interfaz (static/)
   testkit/         utilidades comunes de las pruebas
+web/               fuente de los estilos (Tailwind)
 ```
 
 Las dependencias van en un solo sentido: `server` → `deploy` → `store`, `git`, `docker` → `model`. Para cambiar la base de datos, añade otro fichero `.sql`; no edites los ya publicados.
@@ -206,3 +207,9 @@ go test ./...
 ```
 
 Las pruebas necesitan Docker: arrancan un PostgreSQL temporal. Para usar otro, define `MUELLE_TEST_DATABASE_URL`. Con `-short` se omiten los despliegues reales.
+
+Los estilos usan Tailwind. El CSS generado, `internal/server/static/style.css`, está en el repositorio, así que para compilar Muelle basta con Go. Si cambias `web/style.css` o las clases de `index.html` y `app.js`, regenéralo y súbelo también (CI lo comprueba):
+
+```bash
+cd web && npm ci --ignore-scripts && npm run build
+```
