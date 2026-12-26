@@ -6,6 +6,7 @@ Despliega stacks de Docker Compose desde Git en un NAS Synology. Dos contenedore
 - **Tres disparadores:** el botón de la web, un cambio en Git (sondeo o webhook) y una llamada desde CI, con o sin tag.
 - **Vuelta atrás real.** Cada despliegue guarda el digest exacto de sus imágenes, así que funciona aunque uses `:latest`.
 - **Comprueba el resultado.** Un despliegue solo es correcto si los contenedores arrancan, superan su healthcheck y no se reinician.
+- **Sin corte, si lo pides.** El contenedor antiguo sigue sirviendo hasta que el nuevo [supera su healthcheck](#actualizar-sin-corte).
 - **Usuarios y roles.** Cada despliegue manual guarda quién lo lanzó.
 - **Simulación.** Enseña qué contenedores se crearían o recrearían, sin tocarlos.
 
@@ -89,6 +90,37 @@ STACK_PATH=${MUELLE_STACK_DIR}
 
 Hazlo solo si bajo esa ruta no hay también datos. Cuando cambia un fichero montado, se recrean los servicios que lo usan.
 
+### Actualizar sin corte
+
+Por defecto, Compose detiene el contenedor antiguo antes de arrancar el nuevo. Para que el antiguo siga en marcha hasta que el nuevo responda, añade una etiqueta al servicio:
+
+```yaml
+services:
+  web:
+    image: ghcr.io/ejemplo/web:${IMAGE_TAG}
+    labels:
+      muelle.rolling: "true"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 5s
+```
+
+Muelle arranca el contenedor nuevo junto al antiguo, espera a que supere su healthcheck y siga así 5 segundos, y entonces detiene el antiguo. Si no lo supera en 3 minutos, retira el nuevo, copia sus logs en el registro y el despliegue falla con el antiguo en marcha. Lo que no cambia no se toca, y la vuelta atrás funciona igual.
+
+El servicio necesita:
+
+- **Un healthcheck**, en el compose o en la imagen. Es lo que indica que ya responde.
+- **Un proxy delante**, como Traefik, que reparta entre los dos contenedores. No puede tener `container_name` ni publicar un puerto fijo, porque ambos chocarían; Muelle lo rechaza antes de tocar nada.
+- **Admitir dos copias a la vez** sobre los mismos volúmenes y la misma base de datos. No lo uses con PostgreSQL ni con nada que bloquee sus ficheros.
+
+Ten en cuenta que:
+
+- El número final del nombre cambia (`web-1` pasa a ser `web-2`). Entre contenedores, usa el nombre del servicio.
+- Los volúmenes anónimos no pasan al contenedor nuevo y los hooks `pre_stop` no se ejecutan.
+- Si cambias las etiquetas de un router de Traefik, los dos contenedores lo definen distinto mientras conviven y Traefik descarta ese router: en ese despliegue sí hay corte.
+- Al detener el antiguo, Traefik puede enviarle alguna petición hasta que se entera. Para no perder ninguna, pon al router un middleware `retry` y arranca Traefik con `--serverstransport.forwardingtimeouts.dialtimeout=500ms`: sin lo segundo, esa petición espera hasta 30 segundos.
+- Los servicios de un solo uso de los que depende, como una migración, pueden ejecutarse más de una vez en el mismo despliegue.
+
 ### Imágenes privadas
 
 ```bash
@@ -131,7 +163,7 @@ Con `MUELLE_BIND=127.0.0.1` en `.env`, el puerto 8085 deja de estar abierto en l
 
 - Los despliegues van de uno en uno y no se pueden cancelar (máximo 30 minutos).
 - La vuelta atrás recupera compose e imágenes, no los datos: una migración de base de datos no se deshace. Usa las variables de Muelle actuales, no las de entonces.
-- Si un despliegue falla no se vuelve atrás solo.
+- Si un despliegue falla no se vuelve atrás solo. La excepción son los servicios con [`muelle.rolling`](#actualizar-sin-corte), que conservan la versión anterior si la nueva no responde.
 - Muelle no se despliega a sí mismo. Para actualizarlo: `sudo docker compose pull && sudo docker compose up -d`.
 
 ## Configuración

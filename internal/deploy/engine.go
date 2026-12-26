@@ -218,6 +218,20 @@ func (e *Engine) deploy(ctx context.Context, d *model.Deployment, out io.Writer)
 	if err != nil {
 		return err
 	}
+	if len(cfg.Rolling()) > 0 {
+		if target == nil {
+			// Hay que construir antes, para saber qué servicios cambian.
+			if cfg.Builds() {
+				if err := c.Run(ctx, "build"); err != nil {
+					return err
+				}
+			}
+			up[len(up)-1] = "--no-build"
+		}
+		if err := e.roll(ctx, c, cfg); err != nil {
+			return err
+		}
+	}
 	if err := c.Run(ctx, up...); err != nil {
 		return err
 	}
@@ -328,8 +342,12 @@ func (e *Engine) Preview(ctx context.Context, name string, out io.Writer) error 
 	if err := c.Run(ctx, "config", "--quiet"); err != nil {
 		return err
 	}
-	if _, err := e.override(ctx, &c, s, repo, commit, dir, nil); err != nil {
+	cfg, err := e.override(ctx, &c, s, repo, commit, dir, nil)
+	if err != nil {
 		return err
+	}
+	if names := cfg.Rolling(); len(names) > 0 {
+		fmt.Fprintf(out, "Al desplegar, si cambian, se sustituyen sin corte: %s\n", strings.Join(names, ", "))
 	}
 	return c.Run(ctx, "--dry-run", "up", "-d", "--remove-orphans")
 }
