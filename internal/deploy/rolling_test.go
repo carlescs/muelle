@@ -55,10 +55,6 @@ func TestDockerRollingUpdate(t *testing.T) {
 	}
 	v1 := containers(t, n)
 
-	if d := deploy(f, model.Deployment{Stack: n}); d.Status != model.Success || !slices.Equal(containers(t, n), v1) {
-		t.Fatalf("sin cambios no debe sustituirse: %+v", d)
-	}
-
 	// Durante la sustitución siempre hay un contenedor que responde.
 	f.Commit(map[string]string{"rolling/Dockerfile": rollingDockerfile("2", slowServer)})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -112,6 +108,10 @@ func TestDockerRollingNeedsHealthcheck(t *testing.T) {
 		t.Fatal(d.Error)
 	}
 	v1 := containers(t, n)
+	// Con una imagen construida no se puede exigir: Compose 2 le da otro identificador cada vez.
+	if d := deploy(f, model.Deployment{Stack: n}); d.Status != model.Success || !slices.Equal(containers(t, n), v1) {
+		t.Fatalf("sin cambios no debe sustituirse: %+v", d)
+	}
 	f.Commit(compose("sleep 601"))
 	d := deploy(f, model.Deployment{Stack: n})
 	if d.Status != model.Failed || !strings.Contains(d.Error, "healthcheck") || !slices.Equal(containers(t, n, "status=running"), v1) {

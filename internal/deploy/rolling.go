@@ -51,7 +51,9 @@ func (e *Engine) pendingRolls(ctx context.Context, c docker.Compose, cfg docker.
 	var sim bytes.Buffer
 	dry := c
 	dry.Log = &sim
-	if err := dry.Run(ctx, "--dry-run", "up", "-d", "--no-build"); err != nil {
+	// Con --no-start basta para saber qué se recrearía. Sin él, Compose 2 se queda esperando
+	// a dependencias de un solo uso que solo ha creado de mentira.
+	if err := dry.Run(ctx, "--dry-run", "up", "--no-start", "--no-build"); err != nil {
 		io.Copy(c.Log, &sim)
 		return nil, err
 	}
