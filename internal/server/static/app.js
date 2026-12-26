@@ -381,7 +381,7 @@ function repoForm() {
 
 function addRepo() {
   const { fields, save } = repoForm();
-  formDialog('Añadir repositorio', 'Añadir', async () => { await save(); toast('Repositorio añadido'); route(); }, ...fields);
+  formDialog('Añadir repositorio', 'Añadir', async () => { await save(); toast('Repositorio añadido'); await route(); }, ...fields);
 }
 
 async function reposView(v) {
@@ -457,7 +457,7 @@ function addUser() {
   const pw = h('input', { type: 'password', required: true, minlength: '12', autocomplete: 'new-password' });
   const role = roleSelect('viewer');
   formDialog('Añadir usuario', 'Añadir', async () => {
-    await call('POST', '/users', { username: name.value, password: pw.value, role: role.value }); toast('Usuario añadido'); route();
+    await call('POST', '/users', { username: name.value, password: pw.value, role: role.value }); toast('Usuario añadido'); await route();
   },
     h('div', { cls: 'fields' }, h('label', {}, 'Usuario', name), h('label', {}, 'Rol', role)),
     h('label', {}, 'Contraseña inicial', h('small', {}, 'Al menos 12 caracteres. Podrá cambiarla en su cuenta.'), pw),
@@ -515,5 +515,6 @@ function showSettings(open) { menu.toggleAttribute('data-settings', open); setti
 // El botón pulsado desaparece: el foco pasa al equivalente. Sin preventScroll, el navegador movería el panel de golpe.
 settingsOpen.onclick = () => { showSettings(true); settingsBack.focus({ preventScroll: true }); };
 settingsBack.onclick = () => { showSettings(false); settingsOpen.focus({ preventScroll: true }); };
-addEventListener('hashchange', () => { closeDialogs(); route(); });
+addEventListener('hashchange', closeDialogs);
+addEventListener('hashchange', route);
 route();
