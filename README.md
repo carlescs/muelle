@@ -166,6 +166,7 @@ Con `MUELLE_BIND=127.0.0.1` en `.env`, el puerto 8085 deja de estar abierto en l
 
 - Los despliegues van de uno en uno y no se pueden cancelar (máximo 30 minutos).
 - La vuelta atrás recupera compose e imágenes, no los datos: una migración de base de datos no se deshace. Usa las variables de Muelle actuales, no las de entonces.
+- Si falla la descarga de las imágenes por un corte del registro, se intenta hasta tres veces. Si la imagen no existe, falta permiso o se alcanza el límite de descargas, falla a la primera.
 - Si un despliegue falla no se vuelve atrás solo. La excepción son los servicios con [`muelle.rolling`](#actualizar-sin-corte), que conservan la versión anterior si la nueva no responde.
 - Muelle no se despliega a sí mismo. Para actualizarlo: `sudo docker compose pull && sudo docker compose up -d`.
 

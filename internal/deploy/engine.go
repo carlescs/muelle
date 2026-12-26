@@ -204,7 +204,7 @@ func (e *Engine) deploy(ctx context.Context, d *model.Deployment, out io.Writer)
 	up := []string{"up", "-d", "--remove-orphans"}
 	var images map[string]string
 	if target == nil {
-		if err := c.Run(ctx, "pull", "--ignore-buildable"); err != nil {
+		if err := c.Pull(ctx); err != nil {
 			return err
 		}
 		up = append(up, "--build")

@@ -1,12 +1,14 @@
 package docker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Compose es una invocación sobre un stack ya extraído a disco.
@@ -109,4 +111,39 @@ func (c Compose) Run(ctx context.Context, args ...string) error {
 		return fmt.Errorf("docker compose %s falló (%w)", args[0], err)
 	}
 	return nil
+}
+
+// pullWaits son las esperas entre los intentos de descargar las imágenes.
+var pullWaits = []time.Duration{5 * time.Second, 15 * time.Second}
+
+// Pull descarga las imágenes. Insiste si falla, porque los registros tienen cortes breves,
+// salvo que el error no vaya a cambiar por repetirlo.
+func (c Compose) Pull(ctx context.Context) error {
+	log := c.Log
+	for i := 0; ; i++ {
+		var out bytes.Buffer
+		c.Log = io.MultiWriter(log, &out)
+		err := c.Run(ctx, "pull", "--ignore-buildable")
+		if err == nil || ctx.Err() != nil || i == len(pullWaits) || permanentPullError(out.String()) {
+			return err
+		}
+		fmt.Fprintf(log, "\n%v; se reintenta en %s\n", err, pullWaits[i])
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(pullWaits[i]):
+		}
+	}
+}
+
+// permanentPullError reconoce imágenes que no existen, falta de permisos y el límite de
+// descargas, que insistir solo empeoraría.
+func permanentPullError(out string) bool {
+	out = strings.ToLower(out)
+	for _, s := range []string{"not found", "manifest unknown", "no matching manifest", "denied", "unauthorized", "invalid reference format", "toomanyrequests", "too many requests"} {
+		if strings.Contains(out, s) {
+			return true
+		}
+	}
+	return false
 }
