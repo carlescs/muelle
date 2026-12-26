@@ -11,9 +11,14 @@
 <body>
 <header id="bar" hidden>
   <a class="brand" href="#/"><img src="icon.svg" alt="" width="26" height="26">Muelle</a>
-  <nav aria-label="Principal"><a href="#/">Stacks</a><a href="#/repos" class="admin">Repositorios</a><a href="#/users" class="admin">Usuarios</a></nav>
-  <a id="account" href="#/account"></a>
-  <button id="logout" class="quiet">Salir</button>
+  <nav aria-label="Principal">
+    <a href="#/">Stacks</a>
+    <details id="settings">
+      <summary>Ajustes</summary>
+      <div class="submenu"><a href="#/repos">Repositorios</a><a href="#/users">Usuarios</a></div>
+    </details>
+  </nav>
+  <div class="session"><a id="account" href="#/account"></a><button id="logout" class="quiet">Salir</button></div>
 </header>
 <main id="app"></main>
 <div id="toast" role="status" aria-live="polite"></div>

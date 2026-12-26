@@ -71,7 +71,7 @@ Los registros de cada despliegue y las copias de Git están en `data/`. Si viene
 
 ## Adoptar stacks que ya funcionan
 
-1. En **Repositorios**, añade el repositorio. Si es privado, usa un token *fine-grained* de GitHub con permiso *Contents: read-only*.
+1. En **Ajustes › Repositorios**, añade el repositorio. Si es privado, usa un token *fine-grained* de GitHub con permiso *Contents: read-only*.
 2. Pulsa **Elegir stacks**. El nombre debe ser el del proyecto que ya existe en el NAS (`docker compose ls -a`). Los que coinciden salen como «ya funciona en el NAS».
 3. Si el `.env` del NAS no es igual que el de Git, copia las diferencias en **Variables de entorno**. Muelle usa el `.env` de Git más lo que pongas ahí, no el fichero que tengas en otra carpeta del NAS.
 4. Pulsa **Simular**, revisa el resultado y despliega.
