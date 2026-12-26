@@ -29,13 +29,27 @@ async function call(method, path, body) {
   return data;
 }
 
-// act desactiva el botón mientras trabaja y muestra el error si lo hay.
+// act desactiva el botón mientras trabaja y muestra el error si lo hay: dentro del diálogo
+// abierto, porque el fondo taparía el aviso flotante.
 const act = fn => async ev => {
   ev.preventDefault();
   const b = ev.submitter ?? ev.currentTarget;
+  const dlg = b.closest('dialog'), err = dlg?.querySelector('[role=alert]');
   b.disabled = true;
-  try { await fn(ev); } catch (e) { toast(e.message); } finally { b.disabled = false; }
+  if (err) err.hidden = true;
+  try { await fn(ev); } catch (e) {
+    if (dlg?.open) { err.textContent = e.message; err.hidden = false; } else toast(e.message);
+  } finally { b.disabled = false; }
 };
+
+// formDialog abre un formulario en un diálogo modal, que se cierra cuando submit termina bien.
+function formDialog(title, label, submit, ...fields) {
+  const dlg = h('dialog', { onclose: () => dlg.remove(), 'aria-label': title }, h('form', { onsubmit: act(async () => { await submit(); dlg.close(); }) },
+    h('h2', {}, title), ...fields, h('div', { cls: 'notice bad', role: 'alert', hidden: true }),
+    h('div', { cls: 'actions' }, h('button', { cls: 'primary' }, label), h('button', { type: 'button', onclick: () => dlg.close() }, 'Cancelar'))));
+  document.body.append(dlg); dlg.showModal();
+}
+const closeDialogs = () => document.querySelectorAll('dialog').forEach(d => d.close());
 
 const STATUS = {
   queued: ['En cola', 'busy'], running: ['Desplegando', 'busy'], success: ['Desplegado', 'ok'], failed: ['Falló', 'bad'],
@@ -128,7 +142,7 @@ document.addEventListener('visibilitychange', () => {
 const needsHTTPS = () => !isSecureContext && h('div', { cls: 'notice bad' }, 'Abre Muelle con https://. Sin cifrar, el navegador no guarda la sesión y no podrás entrar.');
 
 async function showLogin() {
-  watch(null); disconnect(); const v = ++view; me = null; menuPage = null; bar.hidden = true;
+  closeDialogs(); watch(null); disconnect(); const v = ++view; me = null; menuPage = null; bar.hidden = true;
   const { needed } = await call('GET', '/setup/status').catch(() => ({}));
   if (v !== view) return;
   if (needed) return setupUser();
@@ -175,8 +189,9 @@ async function setupView(v, step, id) {
       h('div', { cls: 'panel' }, picker), h('p', {}, skip('Elegirlos más tarde'))));
     return;
   }
+  const repo = repoForm();
   show(h('div', { cls: 'setup' }, setupHead(2, 'Conecta tu repositorio', 'El repositorio Git que contiene tus ficheros compose.'),
-    repoForm(newID => { location.hash = '#/setup/stacks/' + newID; }, 'Continuar'), h('p', {}, skip('Hacerlo más tarde'))));
+    h('form', { onsubmit: act(async () => { location.hash = '#/setup/stacks/' + await repo.save(); }) }, repo.fields, h('button', { cls: 'primary' }, 'Continuar')), h('p', {}, skip('Hacerlo más tarde'))));
 }
 
 async function deploy(name, body = {}) {
@@ -361,25 +376,30 @@ async function copy(text) {
 }
 
 // ---- Repositorios ----
-function repoForm(done, label) {
+// repoForm da los campos y la función que guarda; los usan el asistente y el diálogo de añadir.
+function repoForm() {
   const url = h('input', { type: 'url', required: true, placeholder: 'https://github.com/usuario/stacks' });
   const branch = h('input', { value: 'main', required: true });
   const token = h('input', { type: 'password', autocomplete: 'off' });
-  return h('form', { onsubmit: act(async () => {
-    const { id } = await call('POST', '/repos', { url: url.value, branch: branch.value, token: token.value }); await done(id);
-  }) },
+  const save = async () => (await call('POST', '/repos', { url: url.value, branch: branch.value, token: token.value })).id;
+  return { save, fields: [
     h('div', { cls: 'fields' }, h('label', {}, 'URL', url), h('label', {}, 'Rama', branch)),
     h('label', {}, 'Token de acceso', h('small', {}, 'Solo para repositorios privados. En GitHub, un token «fine-grained» con permiso Contents de solo lectura.'), token),
-    h('button', { cls: 'primary' }, label));
+  ] };
+}
+
+function addRepo() {
+  const { fields, save } = repoForm();
+  formDialog('Añadir repositorio', 'Añadir', async () => { await save(); toast('Repositorio añadido'); await route(); }, ...fields);
 }
 
 async function reposView(v) {
   const { repos } = await call('GET', '/state');
   if (v !== view) return;
-  show(h('div', { cls: 'head' }, h('h1', {}, 'Repositorios')),
+  show(h('div', { cls: 'head' }, h('h1', { cls: 'grow' }, 'Repositorios'), h('button', { cls: 'primary', onclick: addRepo }, 'Añadir repositorio')),
     ...repos.map(repoPanel),
-    h('h2', {}, 'Añadir repositorio'),
-    repoForm(async () => { toast('Repositorio añadido'); await route(); }, 'Añadir'));
+    !repos.length && h('div', { cls: 'list empty' }, h('h2', {}, 'Todavía no hay repositorios'),
+      h('p', { cls: 'muted' }, 'Añade el repositorio Git que contiene tus ficheros compose.')));
 }
 
 function scanNote(f) {
@@ -425,10 +445,7 @@ const roleSelect = role => { const el = h('select', {}, Object.entries(ROLES).ma
 async function usersView(v) {
   const users = await call('GET', '/users');
   if (v !== view) return;
-  const name = h('input', { required: true, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' });
-  const pw = h('input', { type: 'password', required: true, minlength: '12', autocomplete: 'new-password' });
-  const role = roleSelect('viewer');
-  show(h('div', { cls: 'head' }, h('h1', {}, 'Usuarios')),
+  show(h('div', { cls: 'head' }, h('h1', { cls: 'grow' }, 'Usuarios'), h('button', { cls: 'primary', onclick: addUser }, 'Añadir usuario')),
     h('div', { cls: 'list' }, users.map(u => {
       const save = async change => {
         try { await call('PUT', '/users/' + u.id, { role: u.role, disabled: u.disabled, ...change }); } finally { me = null; await route(); }
@@ -446,24 +463,26 @@ async function usersView(v) {
           u.id !== me.id && h('button', { cls: 'danger', onclick: act(async () => {
             if (confirm(`¿Eliminar a ${u.username}?`)) { await call('DELETE', '/users/' + u.id); await route(); }
           }) }, 'Eliminar')));
-    })),
-    h('h2', {}, 'Añadir usuario'),
-    h('form', { onsubmit: act(async () => {
-      await call('POST', '/users', { username: name.value, password: pw.value, role: role.value }); toast('Usuario añadido'); await route();
-    }) },
-      h('div', { cls: 'fields' }, h('label', {}, 'Usuario', name), h('label', {}, 'Rol', role)),
-      h('label', {}, 'Contraseña inicial', h('small', {}, 'Al menos 12 caracteres. Podrá cambiarla en su cuenta.'), pw),
-      h('p', { cls: 'help' }, 'Lector: ve el estado y el historial. Operador: además despliega, vuelve atrás y lee los registros. Administrador: además gestiona stacks, variables, repositorios y usuarios.'),
-      h('button', { cls: 'primary' }, 'Añadir')));
+    })));
+}
+
+function addUser() {
+  const name = h('input', { required: true, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' });
+  const pw = h('input', { type: 'password', required: true, minlength: '12', autocomplete: 'new-password' });
+  const role = roleSelect('viewer');
+  formDialog('Añadir usuario', 'Añadir', async () => {
+    await call('POST', '/users', { username: name.value, password: pw.value, role: role.value }); toast('Usuario añadido'); await route();
+  },
+    h('div', { cls: 'fields' }, h('label', {}, 'Usuario', name), h('label', {}, 'Rol', role)),
+    h('label', {}, 'Contraseña inicial', h('small', {}, 'Al menos 12 caracteres. Podrá cambiarla en su cuenta.'), pw),
+    h('p', { cls: 'help' }, 'Lector: ve el estado y el historial. Operador: además despliega, vuelve atrás y lee los registros. Administrador: además gestiona stacks, variables, repositorios y usuarios.'));
 }
 
 function passwordFor(u) {
   const pw = h('input', { type: 'password', required: true, minlength: '12', autocomplete: 'new-password' });
-  const dlg = h('dialog', { onclose: () => dlg.remove(), 'aria-label': 'Cambiar contraseña' }, h('form', { onsubmit: act(async () => {
-    await call('PUT', '/users/' + u.id, { role: u.role, disabled: u.disabled, password: pw.value }); dlg.close(); toast('Contraseña cambiada. Se han cerrado sus sesiones.');
-  }) }, h('label', {}, `Nueva contraseña para ${u.username}`, h('small', {}, 'Al menos 12 caracteres.'), pw),
-    h('div', { cls: 'actions' }, h('button', { cls: 'primary' }, 'Cambiar'), h('button', { type: 'button', onclick: () => dlg.close() }, 'Cancelar'))));
-  document.body.append(dlg); dlg.showModal();
+  formDialog('Cambiar contraseña', 'Cambiar', async () => {
+    await call('PUT', '/users/' + u.id, { role: u.role, disabled: u.disabled, password: pw.value }); toast('Contraseña cambiada. Se han cerrado sus sesiones.');
+  }, h('label', {}, `Nueva contraseña para ${u.username}`, h('small', {}, 'Al menos 12 caracteres.'), pw));
 }
 
 async function accountView() {
@@ -527,5 +546,6 @@ function showSettings(open) { menu.toggleAttribute('data-settings', open); setti
 // El botón pulsado desaparece: el foco pasa al equivalente. Sin preventScroll, el navegador movería el panel de golpe.
 settingsOpen.onclick = () => { showSettings(true); settingsBack.focus({ preventScroll: true }); };
 settingsBack.onclick = () => { showSettings(false); settingsOpen.focus({ preventScroll: true }); };
+addEventListener('hashchange', closeDialogs);
 addEventListener('hashchange', route);
 void route();
