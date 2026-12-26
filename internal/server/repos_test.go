@@ -40,9 +40,13 @@ func TestRepoLifecycle(t *testing.T) {
 			t.Errorf("%s: %s", body, b)
 		}
 	}
-	if left, _ := filepath.Glob(filepath.Join(dir, "repos/*")); len(left) != 1 { // la de r1
-		t.Errorf("quedan copias de repositorios rechazados: %v", left)
+	clones := func(want int) {
+		t.Helper()
+		if left, _ := filepath.Glob(filepath.Join(dir, "repos/*")); len(left) != want {
+			t.Errorf("quedan copias de repositorios rechazados: %v", left)
+		}
 	}
+	clones(1) // la de r1
 
 	var added struct{ ID string }
 	testkit.Must(t, json.Unmarshal([]byte(expect(t, h, admin, "POST", "/api/repos", add(" "+url+" ", "", "bueno"), 200)), &added))
@@ -53,6 +57,7 @@ func TestRepoLifecycle(t *testing.T) {
 	}
 	path := "/api/repos/" + added.ID
 	expect(t, h, admin, "POST", "/api/repos", add(url, "main", "bueno"), 400) // repetido
+	clones(2)
 
 	expect(t, h, admin, "PUT", path, "{", 400)
 	expect(t, h, admin, "PUT", path, `{"token":"malo"}`, 400)
