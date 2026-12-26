@@ -46,7 +46,7 @@ func (s *Server) addRepo(_ http.ResponseWriter, r *http.Request) (any, error) {
 		return nil, model.Invalid("No se puede leer el repositorio: " + err.Error())
 	}
 	repo.Head, repo.LastCheck = head, time.Now()
-	return map[string]string{"id": repo.ID}, s.store.Update(func(st *model.State) error {
+	err = s.store.Update(func(st *model.State) error {
 		for _, x := range st.Repos {
 			if x.URL == repo.URL && x.Branch == repo.Branch {
 				return model.Invalid("Ese repositorio y rama ya están añadidos")
@@ -55,6 +55,11 @@ func (s *Server) addRepo(_ http.ResponseWriter, r *http.Request) (any, error) {
 		st.Repos = append(st.Repos, repo)
 		return nil
 	})
+	if err != nil {
+		s.git.Remove(repo)
+		return nil, err
+	}
+	return map[string]string{"id": repo.ID}, nil
 }
 
 func (s *Server) editRepo(_ http.ResponseWriter, r *http.Request) (any, error) {

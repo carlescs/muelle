@@ -2,6 +2,8 @@ package server
 
 import (
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -18,6 +20,18 @@ func TestIsPeer(t *testing.T) {
 	} {
 		if got := isPeer(ip, local); got != want {
 			t.Errorf("%q: %v", ip, got)
+		}
+	}
+}
+
+func TestBlockPeers(t *testing.T) {
+	h := BlockPeers(http.HandlerFunc(healthz))
+	for addr, want := range map[string]int{"127.0.0.1:4000": 200, "[::1]:4000": 200, "ilegible": 403} {
+		r := httptest.NewRequest("GET", "/healthz", nil)
+		r.RemoteAddr = addr
+		w := httptest.NewRecorder()
+		if h.ServeHTTP(w, r); w.Code != want {
+			t.Errorf("%s: %d", addr, w.Code)
 		}
 	}
 }

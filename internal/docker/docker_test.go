@@ -67,3 +67,40 @@ func TestContainerID(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+func TestVerdictAndServing(t *testing.T) {
+	for _, tc := range []struct {
+		c                Container
+		verdict, serving string // parte del problema; vacío si es correcto
+	}{
+		{Container{State: "running", Health: "healthy"}, "", ""},
+		{Container{State: "running"}, "", "no tiene healthcheck"},
+		{Container{State: "running", Health: "starting"}, "aún no", "aún no"},
+		{Container{State: "running", Health: "unhealthy"}, "no supera", "no supera"},
+		{Container{State: "exited"}, "", "código 0"}, // de un solo uso
+		{Container{State: "exited", ExitCode: 3}, "código 3", "código 3"},
+		{Container{State: "dead", ExitCode: 1}, "código 1", "código 1"},
+		{Container{State: "restarting", ExitCode: 2}, "se reinicia", "se reinicia"},
+		{Container{State: "paused"}, "estado paused", "estado paused"},
+	} {
+		for name, x := range map[string]struct {
+			check func() (bool, string)
+			want  string
+		}{"verdict": {tc.c.verdict, tc.verdict}, "serving": {tc.c.serving, tc.serving}} {
+			if ok, problem := x.check(); ok != (x.want == "") || !strings.Contains(problem, x.want) {
+				t.Errorf("%s de %+v: %v %q", name, tc.c, ok, problem)
+			}
+		}
+	}
+}
+
+func TestMounted(t *testing.T) {
+	cfg := parse(t, `{"services":{"a":{
+		"volumes":[{"type":"bind","source":"/x/conf"},{"type":"volume","source":"datos"}],
+		"configs":[{"source":"c"}],"secrets":[{"source":"s"}]},"b":{}},
+		"configs":{"c":{"file":"/x/c.yml"}},"secrets":{"s":{"file":"/x/s.txt"}}}`)
+	got := cfg.Mounted()
+	if len(got) != 1 || !slices.Equal(got["a"], []string{"/x/conf", "/x/c.yml", "/x/s.txt"}) {
+		t.Error(got)
+	}
+}
