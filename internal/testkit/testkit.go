@@ -153,7 +153,7 @@ func New(t *testing.T, files map[string]string, stacks ...string) *Fixture {
 	f.Engine.HealthTimeout, f.Engine.Stable = 8*time.Second, 2*time.Second
 	f.Users = auth.New(f.DB)
 	Must(t, f.Users.PrepareSetup(ctx, SetupPassword))
-	_, err = f.Users.Setup(ctx, SetupPassword, "admin", Password)
+	_, err = f.Users.Setup(ctx, "", SetupPassword, "admin", Password)
 	Must(t, err)
 	repo := f.Repo()
 	repo.Head, err = f.Engine.Git.Fetch(ctx, repo, "")

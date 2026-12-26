@@ -60,6 +60,9 @@ let me = null;
 const ROLES = { viewer: 'Lector', operator: 'Operador', admin: 'Administrador' };
 const can = role => { const o = ['viewer', 'operator', 'admin']; return o.indexOf(me?.role) >= o.indexOf(role); };
 
+// Sin HTTPS el navegador descarta la cookie de sesión y se volvería aquí sin explicación.
+const needsHTTPS = () => !isSecureContext && h('div', { cls: 'notice bad' }, 'Abre Muelle con https://. Sin cifrar, el navegador no guarda la sesión y no podrás entrar.');
+
 async function showLogin() {
   clearTimeout(timer); const v = ++view; me = null; bar.hidden = true;
   const { needed } = await call('GET', '/setup/status').catch(() => ({}));
@@ -67,7 +70,7 @@ async function showLogin() {
   if (needed) return setupUser();
   const user = h('input', { name: 'username', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', required: true });
   const pw = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true });
-  show(h('div', { cls: 'login' }, h('h1', {}, 'Muelle'),
+  show(h('div', { cls: 'login' }, h('h1', {}, 'Muelle'), needsHTTPS(),
     h('form', { onsubmit: act(async () => { await call('POST', '/login', { username: user.value, password: pw.value }); route(); }) },
       h('label', {}, 'Usuario', user), h('label', {}, 'Contraseña', pw), h('button', { cls: 'primary' }, 'Entrar'))));
   user.focus();
@@ -81,7 +84,7 @@ function setupUser() {
   const user = h('input', { name: 'username', value: 'admin', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', required: true });
   const pw = h('input', { type: 'password', name: 'password', autocomplete: 'new-password', minlength: '12', required: true });
   const again = h('input', { type: 'password', name: 'again', autocomplete: 'new-password', required: true });
-  show(h('div', { cls: 'setup narrow' }, setupHead(1, 'Crea tu usuario', 'Será el administrador de Muelle. Después podrás añadir más usuarios.'),
+  show(h('div', { cls: 'setup narrow' }, setupHead(1, 'Crea tu usuario', 'Será el administrador de Muelle. Después podrás añadir más usuarios.'), needsHTTPS(),
     h('form', { onsubmit: act(async () => {
       if (pw.value !== again.value) throw new Error('Las dos contraseñas no coinciden');
       await call('POST', '/setup', { initial: initial.value, username: user.value, password: pw.value });
@@ -203,8 +206,8 @@ async function liveView(v, name, el, data, logs) {
   try {
     data ??= await call('GET', '/stacks/' + name);
     const last = data.deployments[0];
-    logs.open ??= active(last) || last?.status === 'failed' ? last.id : null;
-    if (active(last) && !logs.seen?.has(last.id)) { logs.open = last.id; (logs.seen ??= new Set()).add(last.id); }
+    logs.open ??= !can('operator') ? null : active(last) || last?.status === 'failed' ? last.id : null;
+    if (can('operator') && active(last) && !logs.seen?.has(last.id)) { logs.open = last.id; (logs.seen ??= new Set()).add(last.id); }
     if (logs.open) await loadLog(logs);
     if (v !== view) return;
     paintLive(name, el, data, logs, async id => {
@@ -245,7 +248,7 @@ function paintLive(name, el, data, logs, toggle) {
         can('operator') && d.status === 'success' && d.id !== current?.id && h('button', { onclick: act(async () => {
           if (confirm(`¿Volver ${name} al despliegue #${d.id}? Se usan el compose y las imágenes de entonces. Los datos y las variables de Muelle no cambian.`)) await deploy(name, { rollbackOf: d.id });
         }) }, 'Volver a este'),
-        d.started && h('button', { cls: 'quiet', 'aria-expanded': String(logs.open === d.id), onclick: act(() => toggleLog(d.id)) }, 'Registro')),
+        can('operator') && d.started && h('button', { cls: 'quiet', 'aria-expanded': String(logs.open === d.id), onclick: act(() => toggleLog(d.id)) }, 'Registro')),
       logs.open === d.id && logs[d.id] && logRow(logs[d.id].text))))
       : h('p', { cls: 'muted' }, 'Aún no se ha desplegado con Muelle. Usa «Simular» para ver qué cambiaría.'));
   const pre = el.querySelector('pre');
@@ -355,7 +358,7 @@ async function usersView(v) {
     }) },
       h('div', { cls: 'fields' }, h('label', {}, 'Usuario', name), h('label', {}, 'Rol', role)),
       h('label', {}, 'Contraseña inicial', h('small', {}, 'Al menos 12 caracteres. Podrá cambiarla en su cuenta.'), pw),
-      h('p', { cls: 'help' }, 'Lector: ve el estado y el historial. Operador: además despliega, vuelve atrás y lee los logs. Administrador: además gestiona stacks, variables, repositorios y usuarios.'),
+      h('p', { cls: 'help' }, 'Lector: ve el estado y el historial. Operador: además despliega, vuelve atrás y lee los registros. Administrador: además gestiona stacks, variables, repositorios y usuarios.'),
       h('button', { cls: 'primary' }, 'Añadir')));
 }
 

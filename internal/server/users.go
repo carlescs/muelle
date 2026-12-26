@@ -1,6 +1,7 @@
 package server
 
 import (
+	"net"
 	"net/http"
 	"strconv"
 
@@ -8,7 +9,15 @@ import (
 	"github.com/carlescs/muelle/internal/model"
 )
 
-const cookieName = "muelle"
+// clientIP es la dirección de la conexión. X-Forwarded-For no se mira: lo puede inventar cualquiera.
+func clientIP(r *http.Request) string {
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	return host
+}
+
+// El prefijo __Host- impide que otro subdominio ponga la cookie y obliga a que sea Secure:
+// la interfaz solo funciona con HTTPS (o en localhost).
+const cookieName = "__Host-muelle"
 
 type userKey struct{}
 
@@ -35,17 +44,17 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) (any, error) {
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	token, err := s.users.Login(r.Context(), in.Username, in.Password)
+	token, err := s.users.Login(r.Context(), clientIP(r), in.Username, in.Password)
 	if err != nil {
 		return nil, err
 	}
-	setSession(w, r, token)
+	setSession(w, token)
 	return nil, nil
 }
 
-func setSession(w http.ResponseWriter, r *http.Request, token string) {
+func setSession(w http.ResponseWriter, token string) {
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: token, Path: "/", HttpOnly: true,
-		Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https", SameSite: http.SameSiteStrictMode, MaxAge: int(auth.SessionTTL.Seconds())})
+		Secure: true, SameSite: http.SameSiteStrictMode, MaxAge: int(auth.SessionTTL.Seconds())})
 }
 
 func (s *Server) setupStatus(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -58,16 +67,16 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) (any, error) {
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	token, err := s.users.Setup(r.Context(), in.Initial, in.Username, in.Password)
+	token, err := s.users.Setup(r.Context(), clientIP(r), in.Initial, in.Username, in.Password)
 	if err != nil {
 		return nil, err
 	}
-	setSession(w, r, token)
+	setSession(w, token)
 	return nil, nil
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) (any, error) {
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Path: "/", MaxAge: -1})
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
 	return nil, s.users.Logout(r.Context(), sessionToken(r))
 }
 
@@ -78,7 +87,7 @@ func (s *Server) changePassword(_ http.ResponseWriter, r *http.Request) (any, er
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	return nil, s.users.ChangePassword(r.Context(), userOf(r), in.Current, in.New, sessionToken(r))
+	return nil, s.users.ChangePassword(r.Context(), clientIP(r), userOf(r), in.Current, in.New, sessionToken(r))
 }
 
 func (s *Server) listUsers(_ http.ResponseWriter, r *http.Request) (any, error) {

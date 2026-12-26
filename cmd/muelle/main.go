@@ -110,9 +110,14 @@ func serve() error {
 	wg.Go(func() { engine.Work(ctx) })
 	wg.Go(func() { engine.Poll(ctx, every) })
 
+	ui := srv.UI()
+	if env("MUELLE_BLOCK_CONTAINERS", "false") == "true" {
+		ui = server.BlockPeers(ui)
+	}
+
 	// Dos puertos: el de webhooks se puede publicar en internet sin exponer la interfaz.
 	servers := []*http.Server{
-		{Addr: ":8080", Handler: srv.UI(), ReadHeaderTimeout: 10 * time.Second},
+		{Addr: ":8080", Handler: ui, ReadHeaderTimeout: 10 * time.Second},
 		{Addr: ":8081", Handler: srv.Hooks(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second},
 	}
 	failed := make(chan error, len(servers))

@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -50,7 +52,7 @@ func TestRoles(t *testing.T) {
 	expect(t, h, admin, "POST", "/api/users", `{"username":"x","password":"otra-clave-larga","role":"root"}`, 400)
 	viewer, operator := login(t, h, "viewer", "otra-clave-larga"), login(t, h, "operator", "otra-clave-larga")
 
-	for _, c := range []struct{ method, path, body string }{{"POST", "/api/stacks/a/deploy", "{}"}, {"GET", "/api/stacks/a/logs", ""}, {"POST", "/api/repos/r1/check", ""}} {
+	for _, c := range []struct{ method, path, body string }{{"POST", "/api/stacks/a/deploy", "{}"}, {"GET", "/api/stacks/a/logs", ""}, {"POST", "/api/repos/r1/check", ""}, {"GET", "/api/deployments/1/log", ""}} {
 		expect(t, h, viewer, c.method, c.path, c.body, 403)
 	}
 	for _, c := range []struct{ method, path string }{{"PUT", "/api/stacks/a"}, {"DELETE", "/api/stacks/a"}, {"POST", "/api/stacks"}, {"POST", "/api/repos"},
@@ -129,6 +131,59 @@ func TestLoginLimit(t *testing.T) {
 	wg.Wait()
 	if codes[401] != 10 || codes[429] != 5 {
 		t.Fatalf("%v", codes)
+	}
+}
+
+func TestLoginLimitPerAddress(t *testing.T) {
+	f := testkit.New(t, map[string]string{"a/compose.yaml": testkit.Sleeper})
+	ctx := context.Background()
+	for i := range 40 { // un equipo agota sus intentos contra varios usuarios
+		f.Users.Login(ctx, "10.0.0.66", []string{"admin", "x", "y", "z"}[i%4], "no")
+	}
+	if _, err := f.Users.Login(ctx, "10.0.0.66", "admin", testkit.Password); err == nil {
+		t.Error("el atacante no queda bloqueado")
+	}
+	if _, err := f.Users.Login(ctx, "10.0.0.7", "admin", testkit.Password); err != nil {
+		t.Errorf("bloquea a los demás: %v", err)
+	}
+	for i := range 10 { // las direcciones de un /64 cuentan como una
+		f.Users.Login(ctx, fmt.Sprintf("2001:db8::%x", i+1), "admin", "no")
+	}
+	if _, err := f.Users.Login(ctx, "2001:db8::ff", "admin", testkit.Password); err == nil {
+		t.Error("cambiar de dirección IPv6 esquiva el límite")
+	}
+}
+
+func TestSecureCookie(t *testing.T) {
+	f := testkit.New(t, map[string]string{"a/compose.yaml": testkit.Sleeper})
+	w := do(newServer(f).UI(), "POST", "/api/login", fmt.Sprintf(`{"username":"admin","password":%q}`, testkit.Password), nil)
+	c := w.Header().Get("Set-Cookie")
+	for _, want := range []string{"__Host-muelle=", "; Path=/", "; HttpOnly", "; Secure", "; SameSite=Strict"} {
+		if !strings.Contains(c, want) {
+			t.Errorf("falta %q en %s", want, c)
+		}
+	}
+}
+
+func TestDeleteStackForgetsVariables(t *testing.T) {
+	f := testkit.New(t, map[string]string{"a/compose.yaml": testkit.Sleeper}, "a")
+	h := newServer(f).UI()
+	st := f.Engine.Store.Snapshot()
+	x := st.Stacks[0]
+	x.Env = "CLAVE=secreta"
+	dir := f.Engine.Store.Dir()
+	for _, d := range []string{"stacks", "check"} {
+		testkit.Must(t, f.Engine.Git.Checkout(context.Background(), st.Repos[0], st.Repos[0].Head, filepath.Join(dir, d, "a"), x))
+	}
+	expect(t, h, login(t, h, "admin", testkit.Password), "DELETE", "/api/stacks/a", "", 200)
+	if b, err := os.ReadFile(filepath.Join(dir, "stacks/a/a/.env")); err != nil || len(b) > 0 {
+		t.Errorf("%q %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "check/a")); err == nil {
+		t.Error("queda la copia de simulación")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "stacks/a/a/compose.yaml")); err != nil {
+		t.Error("los demás ficheros deben quedarse")
 	}
 }
 

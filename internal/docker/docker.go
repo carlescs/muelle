@@ -23,7 +23,9 @@ func New(dir string) *Client { return &Client{dir: dir} }
 func (d *Client) cmd(ctx context.Context, args ...string) *exec.Cmd {
 	c := exec.CommandContext(ctx, "docker", args...)
 	c.WaitDelay = 5 * time.Second
-	c.Env = append(command.Env(d.dir), "DOCKER_CLI_HINTS=false", "COMPOSE_MENU=false")
+	c.Env = append(command.Env(d.dir), "DOCKER_CLI_HINTS=false", "COMPOSE_MENU=false",
+		// Todo sale del repositorio: un include remoto podría cambiar entre la simulación y el despliegue.
+		"COMPOSE_EXPERIMENTAL_GIT_REMOTE=false", "COMPOSE_EXPERIMENTAL_OCI_REMOTE=false")
 	return c
 }
 

@@ -111,7 +111,7 @@ func (s *Server) scanRepo(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	found, err := s.git.Scan(r.Context(), repo, repo.Head)
 	if err != nil {
-		return nil, err
+		return nil, model.Invalid(err.Error())
 	}
 	running := s.docker.Projects(r.Context())
 	for i := range found {

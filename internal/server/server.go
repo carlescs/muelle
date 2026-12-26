@@ -48,21 +48,26 @@ var statusOf = map[model.Kind]int{
 
 type handler func(w http.ResponseWriter, r *http.Request) (any, error)
 
+const maxBody = 1 << 20
+
 // api convierte el resultado de h en JSON.
-func api(h handler) http.HandlerFunc {
+func api(h handler) http.HandlerFunc { return apiLimit(maxBody, h) }
+
+func apiLimit(limit int64, h handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		r.Body = http.MaxBytesReader(w, r.Body, 25<<20) // GitHub envía hasta 25 MB
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		v, err := h(w, r)
 		code := http.StatusOK
 		if err != nil {
 			var known model.Error
 			code = http.StatusInternalServerError
+			msg := "Error interno: consulta el registro de Muelle"
 			if errors.As(err, &known) {
-				code = statusOf[known.Kind]
+				code, msg = statusOf[known.Kind], err.Error()
 			} else {
 				log.Printf("%s %s: %v", r.Method, r.URL.Path, err)
 			}
-			v = map[string]string{"error": err.Error()}
+			v = map[string]string{"error": msg}
 		} else if v == nil {
 			v = map[string]bool{"ok": true}
 		}
@@ -123,7 +128,7 @@ func (s *Server) UI() http.Handler {
 	handle("POST /api/stacks/{name}/deploy", auth.Operator, s.deploy)
 	handle("POST /api/stacks/{name}/preview", auth.Operator, s.preview)
 	handle("GET /api/stacks/{name}/logs", auth.Operator, s.containerLogs)
-	handle("GET /api/deployments/{id}/log", auth.Viewer, s.deploymentLog)
+	handle("GET /api/deployments/{id}/log", auth.Operator, s.deploymentLog)
 
 	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()

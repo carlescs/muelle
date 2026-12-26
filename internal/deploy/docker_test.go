@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -138,6 +140,37 @@ func TestDockerMountedFileChange(t *testing.T) {
 	}
 	if inspect(t, n+"-b-1", "{{.Id}}") != idB {
 		t.Fatal("b no debía recrearse")
+	}
+}
+
+// Con un provider, Compose ejecuta un programa del repositorio dentro de Muelle.
+func TestDockerRejectsProvider(t *testing.T) {
+	const n = "muelletest-prov"
+	mark := filepath.Join(t.TempDir(), "ejecutado")
+	f := dockerFixture(t, n, map[string]string{
+		"prov/compose.yaml": "services:\n  app:\n    provider:\n      type: ${MUELLE_STACK_DIR}/malo\n",
+		"prov/malo":         "#!/bin/sh\ntouch " + mark + "\n"})
+	testkit.Must(t, os.Chmod(filepath.Join(f.Dir, "prov/malo"), 0o755))
+	f.Commit(nil)
+	if err := f.Engine.Preview(context.Background(), n, io.Discard); err == nil {
+		t.Error("la simulación lo acepta")
+	}
+	if d := deploy(f, model.Deployment{Stack: n}); d.Status != model.Failed {
+		t.Error("el despliegue lo acepta")
+	}
+	if _, err := os.Stat(mark); err == nil {
+		t.Error("se ejecutó un programa del repositorio")
+	}
+}
+
+func TestDockerRejectsRemoteInclude(t *testing.T) {
+	const n = "muelletest-inc"
+	f := dockerFixture(t, n, map[string]string{"inc/compose.yaml": "include:\n  - oci://127.0.0.1:9/no/existe:1\n" + testkit.Sleeper})
+	var out bytes.Buffer
+	err := f.Engine.Preview(context.Background(), n, &out)
+	t.Logf("%v\n%s", err, &out)
+	if err == nil || strings.Contains(out.String(), "connection refused") {
+		t.Error("intenta descargarlo")
 	}
 }
 

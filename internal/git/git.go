@@ -48,7 +48,9 @@ func (g *Client) run(ctx context.Context, r *model.Repo, extraEnv []string, args
 		// Por entorno y limitado al host del repositorio: no aparece en `ps` ni se envía a otros.
 		if u, err := url.Parse(r.URL); err == nil {
 			auth := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + r.Token))
-			cmd.Env = append(cmd.Env, "GIT_CONFIG_COUNT=1",
+			// Git reenviaría la cabecera al servidor al que apunte una redirección: no se siguen.
+			cmd.Env = append(cmd.Env, "GIT_CONFIG_COUNT=2",
+				"GIT_CONFIG_KEY_1=http.followRedirects", "GIT_CONFIG_VALUE_1=false",
 				"GIT_CONFIG_KEY_0=http."+u.Scheme+"://"+u.Host+"/.extraHeader",
 				"GIT_CONFIG_VALUE_0=Authorization: Basic "+auth)
 		}
@@ -60,10 +62,15 @@ func (g *Client) run(ctx context.Context, r *model.Repo, extraEnv []string, args
 		if msg == "" {
 			msg = err.Error()
 		}
+		if r.Token != "" && redirected.MatchString(msg) {
+			msg += ". El servidor redirige a otra dirección y con token no se sigue: pon la URL definitiva (prueba a añadir .git)"
+		}
 		return nil, fmt.Errorf("git %s: %s", args[0], msg)
 	}
 	return out.Bytes(), nil
 }
+
+var redirected = regexp.MustCompile(`returned error: 30\d`)
 
 // RemoteHead consulta el último commit de la rama sin descargar nada.
 func (g *Client) RemoteHead(ctx context.Context, r *model.Repo) (string, error) {
@@ -149,20 +156,62 @@ func (g *Client) Checkout(ctx context.Context, r *model.Repo, commit, dest strin
 	if _, err := g.run(ctx, r, env, "--work-tree", dest, "read-tree", "--reset", "-u", commit); err != nil {
 		return err
 	}
-	if _, err := os.Stat(filepath.Join(dest, s.File)); err != nil {
-		return fmt.Errorf("%s no existe en el commit %.7s", s.File, commit)
-	}
-	if strings.TrimSpace(s.Env) == "" {
-		return nil
-	}
-	envPath := path.Join(path.Dir(s.File), ".env")
-	base, _ := g.show(ctx, r, commit, envPath) // puede no existir
-	content := strings.TrimRight(string(base), "\n") + "\n\n# Añadido por Muelle\n" + strings.TrimSpace(s.Env) + "\n"
-	target := filepath.Join(dest, envPath)
-	if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
+	// Root impide que un enlace simbólico del repositorio lleve fuera de dest.
+	root, err := os.OpenRoot(dest)
+	if err != nil {
 		return err
 	}
-	return os.WriteFile(target, []byte(content), 0o600)
+	defer root.Close()
+	if _, err := root.Stat(s.File); err != nil {
+		return fmt.Errorf("%s no existe en el commit %.7s", s.File, commit)
+	}
+	envPath := envFile(s)
+	if strings.TrimSpace(s.Env) == "" {
+		return stripEnv(root, envPath)
+	}
+	base, _ := g.show(ctx, r, commit, envPath) // puede no existir
+	content := strings.TrimRight(string(base), "\n") + envMark + strings.TrimSpace(s.Env) + "\n"
+	if err := root.Remove(envPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return root.WriteFile(envPath, []byte(content), 0o600)
+}
+
+const envMark = "\n\n# Añadido por Muelle\n"
+
+func envFile(s *model.Stack) string { return path.Join(path.Dir(s.File), ".env") }
+
+// stripEnv quita del .env lo que añadió Muelle. El fichero se queda, aunque sea vacío,
+// porque algún contenedor puede tenerlo montado.
+func stripEnv(root *os.Root, name string) error {
+	b, err := root.ReadFile(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	base, _, ours := strings.Cut(string(b), envMark)
+	if !ours {
+		return nil
+	}
+	if base != "" {
+		base += "\n"
+	}
+	return root.WriteFile(name, []byte(base), 0o600)
+}
+
+// ForgetEnv quita de dest las variables de un stack que ya no se gestiona.
+func (g *Client) ForgetEnv(dest string, s *model.Stack) error {
+	root, err := os.OpenRoot(dest)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return stripEnv(root, envFile(s))
 }
 
 // ValidComposePath indica si name es la ruta relativa de un fichero compose.

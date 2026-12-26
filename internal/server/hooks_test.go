@@ -41,6 +41,23 @@ func queued(f *testkit.Fixture) (names []string) {
 	return
 }
 
+type endless struct{ read int }
+
+func (e *endless) Read(p []byte) (int, error) { e.read += len(p); return len(p), nil }
+
+func TestHookBodyLimits(t *testing.T) {
+	f := testkit.New(t, map[string]string{"a/compose.yaml": testkit.Sleeper})
+	h := newServer(f).Hooks()
+	for path, c := range map[string]struct{ code, max int }{"/hooks/repo/nada": {401, 0}, "/hooks/repo/r1": {400, 6 << 20}} {
+		body := &endless{}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("POST", path, body))
+		if w.Code != c.code || body.read > c.max {
+			t.Errorf("%s: %d tras leer %d bytes", path, w.Code, body.read)
+		}
+	}
+}
+
 func TestHooks(t *testing.T) {
 	f := testkit.New(t, map[string]string{"a/compose.yaml": testkit.Sleeper, "b/compose.yaml": testkit.Sleeper}, "a", "b")
 	h := newServer(f).Hooks()

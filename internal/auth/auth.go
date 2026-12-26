@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/netip"
 	"regexp"
 	"slices"
 	"strings"
@@ -50,16 +51,21 @@ type User struct {
 }
 
 const (
-	SessionTTL     = 30 * 24 * time.Hour
-	maxUserFails   = 10 // fallos por minuto y usuario
-	maxGlobalFails = 60 // fallos por minuto en total
+	SessionTTL = 7 * 24 * time.Hour
+
+	// Fallos por minuto. Los límites por dirección evitan que un equipo bloquee a los
+	// demás; los otros dos frenan un ataque repartido entre muchas.
+	maxPairFails  = 10 // de una dirección contra un usuario
+	maxAddrFails  = 30 // de una dirección
+	maxUserFails  = 100
+	maxTotalFails = 600
 )
 
 var validUsername = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,31}$`)
 
 type failure struct {
-	user string
-	at   time.Time
+	addr, user string
+	at         time.Time
 }
 
 // Service gestiona usuarios, contraseñas y sesiones.
@@ -154,13 +160,13 @@ func (u *Service) SetupNeeded(ctx context.Context) (bool, error) {
 }
 
 // Setup crea el primer administrador y abre su sesión. Solo funciona mientras no haya usuarios.
-func (u *Service) Setup(ctx context.Context, initial, username, password string) (string, error) {
+func (u *Service) Setup(ctx context.Context, ip, initial, username, password string) (string, error) {
 	if needed, err := u.SetupNeeded(ctx); err != nil {
 		return "", err
 	} else if !needed {
 		return "", errSetupDone
 	}
-	if !u.attempt(setupKey) {
+	if !u.attempt(ip, setupKey) {
 		return "", errTooMany
 	}
 	u.mu.Lock()
@@ -169,7 +175,7 @@ func (u *Service) Setup(ctx context.Context, initial, username, password string)
 	if want == "" || subtle.ConstantTimeCompare(tokenHash(initial), tokenHash(want)) != 1 {
 		return "", model.Invalid("La contraseña inicial no es correcta")
 	}
-	u.forget(setupKey)
+	u.forget(ip, setupKey)
 	username = normalize(username)
 	if !validUsername.MatchString(username) {
 		return "", errUsername
@@ -194,7 +200,7 @@ func (u *Service) Setup(ctx context.Context, initial, username, password string)
 	if err != nil {
 		return "", err
 	}
-	return u.Login(ctx, username, password)
+	return u.Login(ctx, ip, username, password)
 }
 
 // Reset es la salida de emergencia desde la línea de comandos.
@@ -223,28 +229,50 @@ func tokenHash(token string) []byte {
 
 // attempt cuenta el intento antes de comprobarlo, para que las peticiones simultáneas
 // no se salten el límite. Si la contraseña era buena, forget lo descuenta.
-func (u *Service) attempt(user string) bool {
+func (u *Service) attempt(ip, user string) bool {
+	addr := network(ip)
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	now := time.Now()
 	u.failures = slices.DeleteFunc(u.failures, func(f failure) bool { return now.Sub(f.at) > time.Minute })
-	n := 0
+	pair, byAddr, byUser := 0, 0, 0
 	for _, f := range u.failures {
+		if f.addr == addr {
+			byAddr++
+		}
 		if f.user == user {
-			n++
+			byUser++
+			if f.addr == addr {
+				pair++
+			}
 		}
 	}
-	if n >= maxUserFails || len(u.failures) >= maxGlobalFails {
+	if pair >= maxPairFails || byAddr >= maxAddrFails || byUser >= maxUserFails || len(u.failures) >= maxTotalFails {
 		return false
 	}
-	u.failures = append(u.failures, failure{user, now})
+	u.failures = append(u.failures, failure{addr, user, now})
 	return true
 }
 
-func (u *Service) forget(user string) {
+// network agrupa las direcciones IPv6 por /64: un solo equipo dispone de todas.
+func network(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	a = a.Unmap().WithZone("")
+	if a.Is6() {
+		p, _ := a.Prefix(64)
+		return p.String()
+	}
+	return a.String()
+}
+
+func (u *Service) forget(ip, user string) {
+	addr := network(ip)
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.failures = slices.DeleteFunc(u.failures, func(f failure) bool { return f.user == user })
+	u.failures = slices.DeleteFunc(u.failures, func(f failure) bool { return f.user == user && f.addr == addr })
 }
 
 const userColumns = `u.id, u.username, u.role, u.disabled, u.created_at, u.last_login`
@@ -277,12 +305,12 @@ func (u *Service) Session(ctx context.Context, token string) (*User, error) {
 }
 
 // Login comprueba las credenciales y abre una sesión. Devuelve su token.
-func (u *Service) Login(ctx context.Context, username, password string) (string, error) {
+func (u *Service) Login(ctx context.Context, ip, username, password string) (string, error) {
 	name := normalize(username)
 	if !validUsername.MatchString(name) || len(password) > 256 {
 		return "", errCredentials
 	}
-	if !u.attempt(name) {
+	if !u.attempt(ip, name) {
 		return "", errTooMany
 	}
 	var id int64
@@ -294,7 +322,7 @@ func (u *Service) Login(ctx context.Context, username, password string) (string,
 	if !u.verify(password, hash) {
 		return "", errCredentials
 	}
-	u.forget(name)
+	u.forget(ip, name)
 	token := RandomHex(32)
 	return token, pgx.BeginFunc(ctx, u.db, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE expires_at < now()`); err != nil {
@@ -315,11 +343,11 @@ func (u *Service) Logout(ctx context.Context, token string) error {
 }
 
 // ChangePassword cambia la contraseña de x y cierra sus sesiones, salvo la de keepToken.
-func (u *Service) ChangePassword(ctx context.Context, x *User, current, password, keepToken string) error {
+func (u *Service) ChangePassword(ctx context.Context, ip string, x *User, current, password, keepToken string) error {
 	if err := checkPassword(password); err != nil {
 		return err
 	}
-	if len(current) > 256 || !u.attempt(x.Username) {
+	if len(current) > 256 || !u.attempt(ip, x.Username) {
 		return errTooMany
 	}
 	var hash string
@@ -329,7 +357,7 @@ func (u *Service) ChangePassword(ctx context.Context, x *User, current, password
 	if !u.verify(current, hash) {
 		return model.Invalid("La contraseña actual no es correcta")
 	}
-	u.forget(x.Username)
+	u.forget(ip, x.Username)
 	hash = u.hash(password)
 	return pgx.BeginFunc(ctx, u.db, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2 WHERE id = $1`, x.ID, hash); err != nil {

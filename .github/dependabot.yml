@@ -1,0 +1,15 @@
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule: {interval: weekly}
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: weekly}
+  - package-ecosystem: docker
+    directory: /
+    schedule: {interval: weekly}
+    ignore:
+      # Una versión mayor puede dejar de hablar con el Docker del NAS: se sube a mano.
+      - dependency-name: docker
+        update-types: [version-update:semver-major]

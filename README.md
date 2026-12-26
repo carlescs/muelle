@@ -31,7 +31,7 @@ sudo docker login ghcr.io -u carlescs
 sudo docker compose up -d
 ```
 
-La web queda en `http://<ip-del-nas>:8085`. La primera vez se abre un asistente que:
+La web escucha en el puerto 8085 y se usa a través de un proxy con [HTTPS](#https). La primera vez se abre un asistente que:
 
 1. pide la contraseña inicial y crea tu usuario administrador,
 2. conecta tu repositorio Git,
@@ -47,8 +47,8 @@ sudo docker logs muelle
 
 | Rol | Puede |
 | --- | --- |
-| Lector | Ver el estado, el historial y los registros de despliegue |
-| Operador | Además, desplegar, volver atrás, simular y leer los logs de los contenedores |
+| Lector | Ver el estado y el historial |
+| Operador | Además, desplegar, volver atrás, simular y leer los registros de despliegue y los logs de los contenedores |
 | Administrador | Además, gestionar stacks, variables, secretos, repositorios y usuarios |
 
 Cada uno cambia su contraseña en su cuenta. Si pierdes la de un administrador, esto genera una nueva (cambia `admin` por su nombre de usuario):
@@ -114,6 +114,18 @@ El tag llega al compose en la variable que elijas en el stack (`LYDIUS_VERSION`,
 
 - Muelle usa el socket de Docker: quien entre en la web, o pueda escribir en un repositorio con despliegue automático, controla el NAS. No publiques el puerto 8085 en internet.
 - El token de Git, las variables y los secretos se guardan sin cifrar en la base de datos. Protege sus copias de seguridad. Las contraseñas de los usuarios se guardan con Argon2id.
+- Si tu proxy no es un contenedor, `MUELLE_BLOCK_CONTAINERS=true` cierra la interfaz a los demás contenedores de sus redes. Con Traefik, déjalo en `false`.
+- Con token, Git no sigue redirecciones, para no entregarlo a otro servidor. Usa la URL definitiva del repositorio (en GitLab, acabada en `.git`).
+- Los compose no pueden usar `provider` ni `include` remotos (`oci://` o Git): ejecutarían o traerían código ajeno al repositorio, incluso al simular.
+
+### HTTPS
+
+La interfaz necesita HTTPS: la cookie de sesión es `Secure` y con `http://<ip-del-nas>:8085` el navegador la descarta, así que no se puede entrar. Ponle delante un proxy, accesible solo desde tu red local:
+
+- **Traefik**, en la red `traefik-net`: un router con TLS hacia `muelle`, puerto 8080.
+- **Proxy inverso de DSM** (*Portal de inicio de sesión › Avanzado › Proxy inverso*): de `https://muelle.tudominio` a `http://localhost:8085`.
+
+Con `MUELLE_BIND=127.0.0.1` en `.env`, el puerto 8085 deja de estar abierto en la red. No lo pongas si tu proxy entra por `<ip-del-nas>:8085`.
 
 ## Límites
 
@@ -129,6 +141,7 @@ El tag llega al compose en la variable que elijas en el stack (`LYDIUS_VERSION`,
 | `MUELLE_PASSWORD` | | Contraseña inicial que pide el asistente. Vacía: se genera y se escribe en el registro |
 | `PGHOST`, `PGUSER`, `PGPASSWORD`, `PGDATABASE` | | Conexión con PostgreSQL. `MUELLE_DATABASE_URL` tiene prioridad |
 | `MUELLE_DATA_DIR` | `/volume1/docker/muelle` | El `compose.yaml` pone `/volume1/docker/muelle/data`. Debe montarse con la misma ruta dentro y fuera |
+| `MUELLE_BLOCK_CONTAINERS` | `false` | `true` rechaza en la interfaz las conexiones de otros contenedores |
 | `MUELLE_POLL_INTERVAL` | `2m` | Mínimo `10s` |
 
 ## Versiones
