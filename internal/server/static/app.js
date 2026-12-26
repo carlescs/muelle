@@ -80,7 +80,8 @@ function connect() {
     if (es.readyState !== EventSource.CLOSED) return; // el navegador reintenta solo
     disconnect();
     // Rechazada: si es por la sesión, esto lleva a la entrada.
-    call('GET', '/me').catch(() => {}).then(() => { if (me) { clearTimeout(reconnect); reconnect = setTimeout(connect, 5000); } });
+    const retry = () => { if (me) { clearTimeout(reconnect); reconnect = setTimeout(connect, 5000); } };
+    call('GET', '/me').then(retry, retry);
   };
 }
 function disconnect() { clearTimeout(reconnect); stream?.close(); stream = null; live = false; }
@@ -93,10 +94,14 @@ function plan(wait) {
   if (watching && !updating && !document.hidden) timer = setTimeout(() => changed('*'), wait ?? (live ? 60000 : watching.busy ? 2000 : 15000));
 }
 
-// changed actualiza la vista, de una petición en una; lo que llegue entretanto se acumula.
-async function changed(...topics) {
+// changed apunta qué ha cambiado y, si no se está haciendo ya, actualiza la vista.
+function changed(...topics) {
   for (const t of topics) pending.add(t);
-  if (updating || !watching || document.hidden) return;
+  if (!updating && watching && !document.hidden) refresh().catch(e => console.error(e));
+}
+
+// refresh atiende los avisos de uno en uno; los que llegan entretanto se acumulan.
+async function refresh() {
   updating = true;
   let wait;
   while (watching && pending.size) {
