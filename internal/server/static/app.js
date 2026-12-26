@@ -64,7 +64,7 @@ const can = role => { const o = ['viewer', 'operator', 'admin']; return o.indexO
 const needsHTTPS = () => !isSecureContext && h('div', { cls: 'notice bad' }, 'Abre Muelle con https://. Sin cifrar, el navegador no guarda la sesión y no podrás entrar.');
 
 async function showLogin() {
-  clearTimeout(timer); const v = ++view; me = null; bar.hidden = true;
+  clearTimeout(timer); const v = ++view; me = null; menuPage = null; bar.hidden = true;
   const { needed } = await call('GET', '/setup/status').catch(() => ({}));
   if (v !== view) return;
   if (needed) return setupUser();
@@ -394,11 +394,11 @@ async function route() {
     document.getElementById('avatar').textContent = me.username[0];
     document.getElementById('account-name').textContent = me.username;
     document.getElementById('account-role').textContent = ROLES[me.role];
-    document.getElementById('settings').hidden = !can('admin');
+    settingsOpen.hidden = submenu.hidden = !can('admin');
     for (const a of bar.querySelectorAll('.nav-item[href]')) {
       if (a.hash === '#/' + (page === 'stack' ? '' : page)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     }
-    if (submenu.querySelector('[aria-current]')) toggleSettings(true);
+    if (menuPage !== page) { menuPage = page; showSettings(can('admin') && !!submenu.querySelector('[aria-current]')); }
     const fn = page === 'stack' && arg ? stackView : page === 'repos' ? reposView : page === 'users' ? usersView : page === 'account' ? accountView : page === 'setup' ? setupView : stacksView;
     await fn(v, arg, id);
   } catch (e) { if (v === view) show(h('div', { cls: 'notice bad' }, e.message)); }
@@ -406,10 +406,13 @@ async function route() {
 async function logout() { await call('POST', '/logout').catch(() => {}); showLogin(); }
 document.getElementById('logout').onclick = logout;
 
-// En el móvil el submenú se ve siempre; plegarlo solo afecta a la barra lateral.
-const settingsToggle = document.getElementById('settings-toggle'), submenu = document.getElementById('submenu');
-function toggleSettings(open) { settingsToggle.setAttribute('aria-expanded', String(open)); submenu.classList.toggle('md:hidden', !open); }
-settingsToggle.onclick = () => toggleSettings(settingsToggle.getAttribute('aria-expanded') !== 'true');
-toggleSettings(false);
+// En la barra lateral, los ajustes entran deslizándose en el sitio del menú principal.
+const menu = document.getElementById('menu'), submenu = document.getElementById('submenu');
+const settingsOpen = document.getElementById('settings-open'), settingsBack = document.getElementById('settings-back');
+let menuPage; // página para la que se eligió el menú: al repintarla se respeta lo que haya abierto el usuario
+function showSettings(open) { menu.toggleAttribute('data-settings', open); settingsOpen.setAttribute('aria-expanded', String(open)); }
+// El botón pulsado desaparece: el foco pasa al equivalente. Sin preventScroll, el navegador movería el panel de golpe.
+settingsOpen.onclick = () => { showSettings(true); settingsBack.focus({ preventScroll: true }); };
+settingsBack.onclick = () => { showSettings(false); settingsOpen.focus({ preventScroll: true }); };
 addEventListener('hashchange', route);
 route();

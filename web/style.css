@@ -28,6 +28,22 @@
   & svg { @apply size-6 shrink-0 md:size-5; }
 }
 
+/* Los dos menús de la barra lateral ocupan la misma celda y se deslizan juntos. El que sale se
+   oculta al terminar, para que no reciba el foco. En el móvil todo son pestañas de una barra. */
+@utility menu-panel {
+  display: contents;
+  @variant md {
+    display: flex; flex-direction: column; gap: 4px; grid-area: 1 / 1; min-width: 0;
+    transition: translate .25s ease, visibility 0s;
+    @variant motion-reduce { transition: none; }
+    #menu[data-settings] &:first-child, #menu:not([data-settings]) &:last-child {
+      visibility: hidden; transition-delay: 0s, .25s;
+    }
+    #menu[data-settings] &:first-child { translate: -110%; }
+    #menu:not([data-settings]) &:last-child { translate: 110%; }
+  }
+}
+
 @layer components {
 /* Alto de la barra inferior del móvil; cero cuando el menú va al lado o no se muestra. */
 :root { --tabbar: 0px; }
