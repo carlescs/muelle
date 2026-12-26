@@ -53,18 +53,70 @@ function ago(t) {
 }
 const version = d => [d.commit?.slice(0, 7), d.tag].filter(Boolean).join(' · ');
 
-let timer, view = 0; // view cambia al navegar y descarta respuestas de la vista anterior
+let view = 0; // view cambia al navegar y descarta respuestas de la vista anterior
 function show(...els) { app.replaceChildren(...els.filter(Boolean)); }
 
 let me = null;
 const ROLES = { viewer: 'Lector', operator: 'Operador', admin: 'Administrador' };
 const can = role => { const o = ['viewer', 'operator', 'admin']; return o.indexOf(me?.role) >= o.indexOf(role); };
 
+// ---- Tiempo real ----
+// El servidor avisa de qué ha cambiado (state, containers:<stack>, log:<id>) y la vista pide
+// solo eso. Si no hay conexión, por ejemplo porque un proxy no la admite, se sondea.
+let stream, live = false, reconnect; // live: la conexión está abierta
+let watching = null; // { run(topics), busy } de la vista actual; null si no se actualiza sola
+let timer, updating = false;
+const pending = new Set(); // avisos sin atender; '*' es todo
+
+function connect() {
+  if (stream || !me || document.hidden) return;
+  clearTimeout(reconnect);
+  const es = stream = new EventSource('/api/events');
+  es.onopen = () => { live = true; changed('*'); }; // lo que cambiara sin conexión no se avisó
+  es.onmessage = ev => changed(...JSON.parse(ev.data));
+  es.onerror = () => {
+    if (es !== stream) return;
+    live = false; plan();
+    if (es.readyState !== EventSource.CLOSED) return; // el navegador reintenta solo
+    disconnect();
+    // Rechazada: si es por la sesión, esto lleva a la entrada.
+    call('GET', '/me').catch(() => {}).then(() => { if (me) { clearTimeout(reconnect); reconnect = setTimeout(connect, 5000); } });
+  };
+}
+function disconnect() { clearTimeout(reconnect); stream?.close(); stream = null; live = false; }
+
+function watch(w) { watching = w; if (w) changed(); else { clearTimeout(timer); pending.clear(); } }
+
+// plan programa la siguiente comprobación. Con conexión solo refresca los «hace 5 minutos».
+function plan(wait) {
+  clearTimeout(timer);
+  if (watching && !updating && !document.hidden) timer = setTimeout(() => changed('*'), wait ?? (live ? 60000 : watching.busy ? 2000 : 15000));
+}
+
+// changed actualiza la vista, de una petición en una; lo que llegue entretanto se acumula.
+async function changed(...topics) {
+  for (const t of topics) pending.add(t);
+  if (updating || !watching || document.hidden) return;
+  updating = true;
+  let wait;
+  while (watching && pending.size) {
+    const w = watching, now = new Set(pending);
+    pending.clear();
+    try { await w.run(now); } catch { if (w === watching) { wait = 5000; break; } }
+  }
+  updating = false; plan(wait);
+}
+
+// Una pestaña oculta no gasta conexión (con HTTP/1.1 el navegador solo admite 6) ni consultas.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { disconnect(); clearTimeout(timer); } else { connect(); changed('*'); }
+});
+
 // Sin HTTPS el navegador descarta la cookie de sesión y se volvería aquí sin explicación.
 const needsHTTPS = () => !isSecureContext && h('div', { cls: 'notice bad' }, 'Abre Muelle con https://. Sin cifrar, el navegador no guarda la sesión y no podrás entrar.');
 
 async function showLogin() {
-  clearTimeout(timer); const v = ++view; me = null; menuPage = null; bar.hidden = true;
+  watch(null); disconnect(); const v = ++view; me = null; menuPage = null; bar.hidden = true;
   const { needed } = await call('GET', '/setup/status').catch(() => ({}));
   if (v !== view) return;
   if (needed) return setupUser();
@@ -122,9 +174,15 @@ async function deploy(name, body = {}) {
 
 // ---- Lista de stacks ----
 async function stacksView(v) {
+  const w = { run: async topics => { if (topics.has('*') || topics.has('state')) await paintStacks(v, w); } };
+  await paintStacks(v, w);
+  if (v === view) watch(w);
+}
+
+async function paintStacks(v, w) {
   const { stacks, repos, warning } = await call('GET', '/state');
   if (v !== view) return;
-  const busy = stacks.some(s => active(s.last));
+  w.busy = stacks.some(s => active(s.last));
   show(
     h('div', { cls: 'head' }, h('h1', { cls: 'grow' }, 'Stacks'),
       can('operator') && repos.length > 0 && h('button', { onclick: act(async () => {
@@ -147,10 +205,7 @@ async function stacksView(v) {
     ))) : h('div', { cls: 'list empty' }, h('h2', {}, 'Todavía no hay stacks'),
       h('p', { cls: 'muted' }, can('admin') ? 'Añade un repositorio Git con ficheros compose y elige cuáles quieres gestionar desde aquí.' : 'Un administrador tiene que añadirlos.'),
       can('admin') && h('a', { cls: 'button', href: '#/repos' }, 'Añadir un repositorio')));
-  timer = setTimeout(() => refresh(stacksView, v), busy ? 2000 : 15000);
 }
-
-function refresh(fn, v) { if (v === view) fn(v).catch(() => { if (v === view) timer = setTimeout(() => refresh(fn, v), 5000); }); }
 
 // ---- Detalle de un stack ----
 async function stackView(v, name) {
@@ -197,39 +252,60 @@ async function stackView(v, name) {
       if (!confirm(`¿Quitar ${name} de Muelle? Se pierde su historial y sus variables, pero los contenedores siguen funcionando.`)) return;
       await call('DELETE', '/stacks/' + name); location.hash = '#/';
     }) }, 'Quitar stack')] : []));
-  liveView(v, name, live, data, {});
+  await liveView(v, name, live, data);
 }
 
 // liveView repinta solo lo que cambia, para no pisar lo que se esté escribiendo en el formulario.
-async function liveView(v, name, el, data, logs) {
-  if (v !== view) return;
-  try {
-    data ??= await call('GET', '/stacks/' + name);
+async function liveView(v, name, el, data) {
+  const logs = {}, seen = new Set(); // seen: despliegues cuyo registro ya se abrió solo
+  const paint = () => { if (v === view) paintLive(name, el, data, logs, toggle); };
+  const toggle = async id => { logs.open = logs.open === id ? 0 : id; if (logs.open) await loadLog(logs); paint(); };
+  const update = async () => {
     const last = data.deployments[0];
-    logs.open ??= !can('operator') ? null : active(last) || last?.status === 'failed' ? last.id : null;
-    if (can('operator') && active(last) && !logs.seen?.has(last.id)) { logs.open = last.id; (logs.seen ??= new Set()).add(last.id); }
+    w.busy = active(last);
+    logs.open ??= can('operator') && last?.status === 'failed' ? last.id : null;
+    if (can('operator') && active(last) && !seen.has(last.id)) { logs.open = last.id; seen.add(last.id); }
     if (logs.open) await loadLog(logs);
-    if (v !== view) return;
-    paintLive(name, el, data, logs, async id => {
-      logs.open = logs.open === id ? 0 : id; if (logs.open) await loadLog(logs);
-      paintLive(name, el, data, logs, null);
-    });
-    timer = setTimeout(() => liveView(v, name, el, null, logs), active(last) ? 1000 : 10000);
-  } catch { if (v === view) timer = setTimeout(() => liveView(v, name, el, null, logs), 5000); }
+    paint();
+  };
+  const w = { run: async topics => {
+    if (['*', 'state', 'containers:' + name].some(t => topics.has(t))) {
+      data = await call('GET', '/stacks/' + name);
+      if (v === view) await update();
+    } else if (logs.open && topics.has('log:' + logs.open)) {
+      await loadLog(logs);
+      if (v === view) growLog(el, logs[logs.open]?.text);
+    }
+  } };
+  await update().catch(() => { pending.add('*'); });
+  if (v === view) watch(w);
 }
 
 async function loadLog(logs) {
-  const l = logs[logs.open] ??= { text: '', offset: 0 };
-  if (l.done) return;
-  const r = await call('GET', `/deployments/${logs.open}/log?offset=${l.offset}`);
-  l.text += r.text; l.offset = r.offset; l.done = !active(r) && r.text === '';
+  const id = logs.open, l = logs[id] ??= { text: '', offset: 0 };
+  // Ya terminado, llega en trozos y no habrá más avisos: se lee hasta el final.
+  while (!l.done) {
+    const { offset } = l, r = await call('GET', `/deployments/${id}/log?offset=${offset}`);
+    if (l.offset !== offset) continue; // otra lectura simultánea se adelantó
+    l.text += r.text; l.offset = r.offset; l.done = !active(r) && r.text === '';
+    if (active(r)) return;
+  }
 }
 
-let toggleLog; // última función válida para abrir y cerrar registros
+const atEnd = pre => pre.scrollTop + pre.clientHeight > pre.scrollHeight - 30;
+
+// growLog añade solo lo nuevo: repintarlo todo varias veces por segundo haría perder clics y selecciones.
+function growLog(el, text) {
+  const pre = el.querySelector('pre');
+  if (!pre || !text) return;
+  const stick = atEnd(pre), shown = pre.textContent;
+  if (text.startsWith(shown)) pre.append(text.slice(shown.length)); else pre.textContent = text;
+  if (stick) pre.scrollTop = 1e9;
+}
+
 function paintLive(name, el, data, logs, toggle) {
-  if (toggle) toggleLog = toggle;
   const current = data.summary.current;
-  const old = el.querySelector('pre'), stick = !old || old.scrollTop + old.clientHeight > old.scrollHeight - 30, top = old?.scrollTop;
+  const old = el.querySelector('pre'), stick = !old || atEnd(old), top = old?.scrollTop;
   el.replaceChildren(
     data.dockerError ? h('div', { cls: 'notice bad' }, data.dockerError) : '',
     data.summary.pending ? h('div', { cls: 'notice' }, 'Hay cambios en Git que aún no se han desplegado.') : '',
@@ -248,7 +324,7 @@ function paintLive(name, el, data, logs, toggle) {
         can('operator') && d.status === 'success' && d.id !== current?.id && h('button', { onclick: act(async () => {
           if (confirm(`¿Volver ${name} al despliegue #${d.id}? Se usan el compose y las imágenes de entonces. Los datos y las variables de Muelle no cambian.`)) await deploy(name, { rollbackOf: d.id });
         }) }, 'Volver a este'),
-        can('operator') && d.started && h('button', { cls: 'quiet', 'aria-expanded': String(logs.open === d.id), onclick: act(() => toggleLog(d.id)) }, 'Registro')),
+        can('operator') && d.started && h('button', { cls: 'quiet', 'aria-expanded': String(logs.open === d.id), onclick: act(() => toggle(d.id)) }, 'Registro')),
       logs.open === d.id && logs[d.id] && logRow(logs[d.id].text))))
       : h('p', { cls: 'muted' }, 'Aún no se ha desplegado con Muelle. Usa «Simular» para ver qué cambiaría.'));
   const pre = el.querySelector('pre');
@@ -385,11 +461,12 @@ async function accountView() {
 
 // ---- Rutas ----
 async function route() {
-  clearTimeout(timer);
+  watch(null);
   const v = ++view, [, page = '', arg] = location.hash.split('/'), id = location.hash.split('/')[3];
   try {
     me ??= await call('GET', '/me');
     if (v !== view) return;
+    connect();
     bar.hidden = false;
     document.getElementById('avatar').textContent = me.username[0];
     document.getElementById('account-name').textContent = me.username;

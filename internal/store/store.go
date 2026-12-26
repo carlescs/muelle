@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/carlescs/muelle/internal/events"
 	"github.com/carlescs/muelle/internal/model"
 )
 
@@ -20,6 +21,8 @@ import (
 // Leer de memoria permite seguir viendo el estado aunque la base de datos caiga.
 // Los registros de despliegue son ficheros en dir/logs.
 type Store struct {
+	Events events.Hub // avisa de cada cambio guardado
+
 	dir string
 	db  *pgxpool.Pool
 	wmu sync.Mutex // una escritura a la vez; protege rev
@@ -133,6 +136,7 @@ func (s *Store) Update(f func(*model.State) error) error {
 		for _, id := range removed {
 			os.Remove(s.LogPath(id))
 		}
+		s.Events.Publish(events.State)
 		return nil
 	}
 }
