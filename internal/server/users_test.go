@@ -39,7 +39,7 @@ func expect(t *testing.T, h http.Handler, hdr map[string]string, method, path, b
 func TestRoles(t *testing.T) {
 	f := testkit.New(t, map[string]string{"a/compose.yaml": testkit.Sleeper}, "a")
 	testkit.Must(t, f.Engine.Store.Update(func(s *model.State) error { s.Stacks[0].Env = "CLAVE=supersecreta"; return nil }))
-	h := newServer(f).UI()
+	h := newServer(f).UI(context.Background())
 	for _, p := range []string{"/api/state", "/api/users", "/api/me", "/api/stacks/a"} {
 		expect(t, h, nil, "GET", p, "", 401)
 	}
@@ -83,7 +83,7 @@ func userID(t *testing.T, f *testkit.Fixture, name string) (id int64) {
 
 func TestSessionsAndPasswords(t *testing.T) {
 	f := testkit.New(t, map[string]string{"a/compose.yaml": testkit.Sleeper}, "a")
-	h := newServer(f).UI()
+	h := newServer(f).UI(context.Background())
 	admin, other := login(t, h, "admin", testkit.Password), login(t, h, "admin", testkit.Password)
 	expect(t, h, admin, "PUT", "/api/me/password", `{"current":"mal","new":"clave-nueva-123"}`, 400)
 	expect(t, h, admin, "PUT", "/api/me/password", fmt.Sprintf(`{"current":%q,"new":"clave-nueva-123"}`, testkit.Password), 200)
@@ -116,7 +116,7 @@ func TestSessionsAndPasswords(t *testing.T) {
 
 func TestLoginLimit(t *testing.T) {
 	f := testkit.New(t, map[string]string{"a/compose.yaml": testkit.Sleeper})
-	h := newServer(f).UI()
+	h := newServer(f).UI(context.Background())
 	var mu sync.Mutex
 	codes := map[int]int{}
 	var wg sync.WaitGroup
@@ -156,7 +156,7 @@ func TestLoginLimitPerAddress(t *testing.T) {
 
 func TestSecureCookie(t *testing.T) {
 	f := testkit.New(t, map[string]string{"a/compose.yaml": testkit.Sleeper})
-	w := do(newServer(f).UI(), "POST", "/api/login", fmt.Sprintf(`{"username":"admin","password":%q}`, testkit.Password), nil)
+	w := do(newServer(f).UI(context.Background()), "POST", "/api/login", fmt.Sprintf(`{"username":"admin","password":%q}`, testkit.Password), nil)
 	c := w.Header().Get("Set-Cookie")
 	for _, want := range []string{"__Host-muelle=", "; Path=/", "; HttpOnly", "; Secure", "; SameSite=Strict"} {
 		if !strings.Contains(c, want) {
@@ -167,7 +167,7 @@ func TestSecureCookie(t *testing.T) {
 
 func TestDeleteStackForgetsVariables(t *testing.T) {
 	f := testkit.New(t, map[string]string{"a/compose.yaml": testkit.Sleeper}, "a")
-	h := newServer(f).UI()
+	h := newServer(f).UI(context.Background())
 	st := f.Engine.Store.Snapshot()
 	x := st.Stacks[0]
 	x.Env = "CLAVE=secreta"
@@ -193,7 +193,7 @@ func TestSetup(t *testing.T) {
 	st, err := store.Open(ctx, t.TempDir(), db)
 	testkit.Must(t, err)
 	users := auth.New(db)
-	h := server.New(ctx, &deploy.Engine{Store: st}, users).UI()
+	h := server.New(&deploy.Engine{Store: st}, users).UI(ctx)
 	body := func(initial, name, pw string) string {
 		return fmt.Sprintf(`{"initial":%q,"username":%q,"password":%q}`, initial, name, pw)
 	}
@@ -244,7 +244,7 @@ func TestSetupLimit(t *testing.T) {
 	testkit.Must(t, err)
 	users := auth.New(db)
 	testkit.Must(t, users.PrepareSetup(ctx, testkit.SetupPassword))
-	h := server.New(ctx, &deploy.Engine{Store: st}, users).UI()
+	h := server.New(&deploy.Engine{Store: st}, users).UI(ctx)
 	for range 10 {
 		expect(t, h, nil, "POST", "/api/setup", `{"initial":"no"}`, 400)
 	}

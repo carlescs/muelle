@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,8 +20,8 @@ const (
 
 // events mantiene abierta la respuesta y envía por ella qué va cambiando, como Server-Sent
 // Events. Cada mensaje es una lista JSON de avisos del paquete events. Le basta el rol de
-// lector, el mínimo: los avisos no llevan contenido.
-func (s *Server) events(w http.ResponseWriter, r *http.Request) {
+// lector, el mínimo: los avisos no llevan contenido. Termina también al terminar ctx.
+func (s *Server) events(ctx context.Context, w http.ResponseWriter, r *http.Request) {
 	if _, err := s.currentUser(r); err != nil {
 		api(func(http.ResponseWriter, *http.Request) (any, error) { return nil, err })(w, r)
 		return
@@ -47,7 +48,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	defer alive.Stop()
 	for {
 		select {
-		case <-s.ctx.Done():
+		case <-ctx.Done():
 			return
 		case <-r.Context().Done():
 			return

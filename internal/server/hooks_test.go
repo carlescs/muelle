@@ -19,7 +19,7 @@ import (
 func TestMain(m *testing.M) { testkit.Main(m) }
 
 func newServer(f *testkit.Fixture) *server.Server {
-	return server.New(context.Background(), f.Engine, f.Users)
+	return server.New(f.Engine, f.Users)
 }
 
 func do(h http.Handler, method, path, body string, hdr map[string]string) *httptest.ResponseRecorder {
@@ -47,7 +47,7 @@ func (e *endless) Read(p []byte) (int, error) { e.read += len(p); return len(p),
 
 func TestHookBodyLimits(t *testing.T) {
 	f := testkit.New(t, map[string]string{"a/compose.yaml": testkit.Sleeper})
-	h := newServer(f).Hooks()
+	h := newServer(f).Hooks(context.Background())
 	for path, c := range map[string]struct{ code, max int }{"/hooks/repo/nada": {401, 0}, "/hooks/repo/r1": {400, 6 << 20}} {
 		body := &endless{}
 		w := httptest.NewRecorder()
@@ -60,7 +60,7 @@ func TestHookBodyLimits(t *testing.T) {
 
 func TestHooks(t *testing.T) {
 	f := testkit.New(t, map[string]string{"a/compose.yaml": testkit.Sleeper, "b/compose.yaml": testkit.Sleeper}, "a", "b")
-	h := newServer(f).Hooks()
+	h := newServer(f).Hooks(context.Background())
 	bearer := func(s string) map[string]string { return map[string]string{"Authorization": "Bearer " + s} }
 	for name, c := range map[string]struct {
 		path string
