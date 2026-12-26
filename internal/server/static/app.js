@@ -406,7 +406,7 @@ async function route() {
 async function logout() { await call('POST', '/logout').catch(() => {}); showLogin(); }
 document.getElementById('logout').onclick = logout;
 
-// En la barra lateral, los ajustes entran deslizándose en el sitio del menú principal.
+// Los ajustes entran deslizándose en el sitio del menú principal.
 const menu = document.getElementById('menu'), submenu = document.getElementById('submenu');
 const settingsOpen = document.getElementById('settings-open'), settingsBack = document.getElementById('settings-back');
 let menuPage; // página para la que se eligió el menú: al repintarla se respeta lo que haya abierto el usuario
