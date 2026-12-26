@@ -212,6 +212,8 @@ go test ./...
 
 Las pruebas necesitan Docker: arrancan un PostgreSQL temporal. Para usar otro, define `MUELLE_TEST_DATABASE_URL`. Con `-short` se omiten los despliegues reales.
 
+En `main` y en los pull requests, CI analiza el código con [Lydius](https://github.com/carlescs/lydius) y le envía la cobertura de las pruebas. Necesita el token de CI del proyecto en el secreto `LYDIUS_TOKEN` del repositorio; sin él, se salta el análisis. En un pull request, no superar el control de calidad hace fallar el job; en `main` no impide publicar la imagen.
+
 Los estilos usan Tailwind. El CSS generado, `internal/server/static/style.css`, está en el repositorio, así que para compilar Muelle basta con Go. Si cambias `web/style.css` o las clases de `index.html` y `app.js`, regenéralo y súbelo también (CI lo comprueba):
 
 ```bash
