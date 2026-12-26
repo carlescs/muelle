@@ -5,6 +5,10 @@ package testkit
 import (
 	"context"
 	"log"
+	"net/http"
+	"net/http/cgi"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -93,6 +97,38 @@ func DB(t *testing.T) *pgxpool.Pool {
 	return db
 }
 
+// DatabaseURL crea un esquema como DB y devuelve la dirección con la que conectarse a él.
+func DatabaseURL(t *testing.T) string {
+	t.Helper()
+	schema := DB(t).Config().ConnConfig.RuntimeParams["search_path"]
+	u, err := url.Parse(databaseURL)
+	Must(t, err)
+	q := u.Query()
+	q.Set("search_path", schema)
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+// ClosedDB devuelve otra conexión al esquema de db ya cerrada, como si PostgreSQL no respondiera.
+func ClosedDB(t *testing.T, db *pgxpool.Pool) *pgxpool.Pool {
+	t.Helper()
+	down, err := pgxpool.NewWithConfig(context.Background(), db.Config())
+	Must(t, err)
+	down.Close()
+	return down
+}
+
+// ---- Docker falso ----
+
+// FakeDocker pone por delante en el PATH un programa docker que ejecuta script con sh. Sirve
+// para lo que Docker real no hace a voluntad, como fallar en un paso concreto.
+func FakeDocker(t *testing.T, script string) {
+	t.Helper()
+	dir := t.TempDir()
+	Must(t, os.WriteFile(filepath.Join(dir, "docker"), []byte("#!/bin/sh\n"+script), 0o755))
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+}
+
 // ---- Repositorio de origen ----
 
 // Source es un repositorio Git local que hace de remoto.
@@ -130,6 +166,24 @@ func (s *Source) Commit(files map[string]string) {
 
 func (s *Source) Repo() *model.Repo {
 	return &model.Repo{ID: "r1", URL: s.Dir, Branch: "main", HookSecret: "repo-secret", Token: "tok"}
+}
+
+// Serve publica el repositorio por HTTP y devuelve su URL. Solo lo entrega a quien presente token.
+func (s *Source) Serve(token string) string {
+	s.T.Helper()
+	out, err := exec.Command("git", "--exec-path").Output()
+	Must(s.T, err)
+	backend := &cgi.Handler{Path: filepath.Join(strings.TrimSpace(string(out)), "git-http-backend"),
+		Env: []string{"GIT_PROJECT_ROOT=" + s.Dir, "GIT_HTTP_EXPORT_ALL=1"}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, pw, _ := r.BasicAuth(); pw != token {
+			http.Error(w, "no autorizado", http.StatusForbidden)
+			return
+		}
+		backend.ServeHTTP(w, r)
+	}))
+	s.T.Cleanup(srv.Close)
+	return srv.URL + "/.git"
 }
 
 // Client devuelve un cliente de Git que admite repositorios locales.

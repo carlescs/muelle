@@ -250,3 +250,40 @@ func TestSetupLimit(t *testing.T) {
 	}
 	expect(t, h, nil, "POST", "/api/setup", `{"initial":"no"}`, 429)
 }
+
+func TestUserAdministration(t *testing.T) {
+	f := testkit.New(t, map[string]string{"a/compose.yaml": testkit.Sleeper})
+	h := newServer(f).UI(context.Background())
+	admin := login(t, h, "admin", testkit.Password)
+	expect(t, h, admin, "POST", "/api/users", `{"username":" Ana ","password":"clave-de-ana-1","role":"operator"}`, 200)
+	b := expect(t, h, admin, "GET", "/api/users", "", 200)
+	if !strings.Contains(b, `"username":"ana"`) || strings.Index(b, `"admin"`) > strings.Index(b, `"ana"`) || strings.Contains(b, "argon2") {
+		t.Errorf("lista: %s", b)
+	}
+	ana := login(t, h, "ana", "clave-de-ana-1")
+	path := fmt.Sprintf("/api/users/%d", userID(t, f, "ana"))
+
+	expect(t, h, admin, "POST", "/api/users", `{"username":"con espacio","password":"otra-clave-larga","role":"viewer"}`, 400)
+	expect(t, h, admin, "PUT", path, `{"role":"root"}`, 400)
+	expect(t, h, admin, "PUT", path, `{"role":"viewer","password":"corta"}`, 400)
+	expect(t, h, admin, "PUT", path, fmt.Sprintf(`{"role":"viewer","password":%q}`, strings.Repeat("x", 257)), 400)
+	if b := expect(t, h, ana, "GET", "/api/me", "", 200); !strings.Contains(b, `"operator"`) {
+		t.Errorf("un cambio rechazado se aplica: %s", b)
+	}
+
+	// Al cambiarle la contraseña se cierran sus sesiones y la anterior deja de servir.
+	expect(t, h, admin, "PUT", path, `{"role":"operator","password":"clave-de-ana-2"}`, 200)
+	expect(t, h, ana, "GET", "/api/me", "", 401)
+	expect(t, h, nil, "POST", "/api/login", `{"username":"ana","password":"clave-de-ana-1"}`, 401)
+	ana = login(t, h, "ana", "clave-de-ana-2")
+	expect(t, h, ana, "PUT", "/api/me/password", `{"current":"clave-de-ana-2","new":"corta"}`, 400)
+
+	expect(t, h, admin, "DELETE", path, "", 200)
+	expect(t, h, ana, "GET", "/api/me", "", 401)
+	expect(t, h, admin, "DELETE", path, "", 404)
+	expect(t, h, admin, "DELETE", "/api/users/x", "", 404)
+	expect(t, h, admin, "PUT", "/api/users/x", `{"role":"viewer"}`, 404)
+	for _, c := range []struct{ method, path string }{{"POST", "/api/users"}, {"PUT", path}, {"PUT", "/api/me/password"}, {"POST", "/api/login"}} {
+		expect(t, h, admin, c.method, c.path, "{", 400)
+	}
+}
