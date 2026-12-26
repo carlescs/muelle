@@ -171,9 +171,9 @@ func (s *Source) Repo() *model.Repo {
 // Serve publica el repositorio por HTTP y devuelve su URL. Solo lo entrega a quien presente token.
 func (s *Source) Serve(token string) string {
 	s.T.Helper()
-	out, err := exec.Command("git", "--exec-path").Output()
+	bin, err := exec.LookPath("git")
 	Must(s.T, err)
-	backend := &cgi.Handler{Path: filepath.Join(strings.TrimSpace(string(out)), "git-http-backend"),
+	backend := &cgi.Handler{Path: bin, Args: []string{"http-backend"},
 		Env: []string{"GIT_PROJECT_ROOT=" + s.Dir, "GIT_HTTP_EXPORT_ALL=1"}}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, pw, _ := r.BasicAuth(); pw != token {
