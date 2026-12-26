@@ -24,7 +24,7 @@ async function call(method, path, body) {
     method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({ error: 'Respuesta no válida del servidor' }));
-  if (res.status === 401 && path !== '/login') { showLogin(); throw new Error('Inicia sesión'); }
+  if (res.status === 401 && path !== '/login') { void showLogin(); throw new Error('Inicia sesión'); }
   if (!res.ok) throw new Error(data.error);
   return data;
 }
@@ -71,7 +71,8 @@ const pending = new Set(); // avisos sin atender; '*' es todo
 function connect() {
   if (stream || !me || document.hidden) return;
   clearTimeout(reconnect);
-  const es = stream = new EventSource('/api/events');
+  const es = new EventSource('/api/events');
+  stream = es;
   es.onopen = () => { live = true; changed('*'); }; // lo que cambiara sin conexión no se avisó
   es.onmessage = ev => changed(...JSON.parse(ev.data));
   es.onerror = () => {
@@ -88,10 +89,16 @@ function disconnect() { clearTimeout(reconnect); stream?.close(); stream = null;
 
 function watch(w) { watching = w; if (w) changed(); else { clearTimeout(timer); pending.clear(); } }
 
+// delay es la espera hasta la siguiente comprobación si nadie avisa antes.
+function delay() {
+  if (live) return 60000;
+  return watching.busy ? 2000 : 15000;
+}
+
 // plan programa la siguiente comprobación. Con conexión solo refresca los «hace 5 minutos».
 function plan(wait) {
   clearTimeout(timer);
-  if (watching && !updating && !document.hidden) timer = setTimeout(() => changed('*'), wait ?? (live ? 60000 : watching.busy ? 2000 : 15000));
+  if (watching && !updating && !document.hidden) timer = setTimeout(() => changed('*'), wait ?? delay());
 }
 
 // changed apunta qué ha cambiado y, si no se está haciendo ya, actualiza la vista.
@@ -128,7 +135,7 @@ async function showLogin() {
   const user = h('input', { name: 'username', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', required: true });
   const pw = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true });
   show(h('div', { cls: 'login' }, h('h1', {}, 'Muelle'), needsHTTPS(),
-    h('form', { onsubmit: act(async () => { await call('POST', '/login', { username: user.value, password: pw.value }); route(); }) },
+    h('form', { onsubmit: act(async () => { await call('POST', '/login', { username: user.value, password: pw.value }); await route(); }) },
       h('label', {}, 'Usuario', user), h('label', {}, 'Contraseña', pw), h('button', { cls: 'primary' }, 'Entrar'))));
   user.focus();
 }
@@ -145,7 +152,7 @@ function setupUser() {
     h('form', { onsubmit: act(async () => {
       if (pw.value !== again.value) throw new Error('Las dos contraseñas no coinciden');
       await call('POST', '/setup', { initial: initial.value, username: user.value, password: pw.value });
-      if (location.hash === '#/setup/repo') route(); else location.hash = '#/setup/repo';
+      if (location.hash === '#/setup/repo') await route(); else location.hash = '#/setup/repo';
     }) },
       h('label', {}, 'Contraseña inicial', h('small', {}, 'La que pusiste en MUELLE_PASSWORD. Si la dejaste vacía, está en el registro del contenedor: docker logs muelle'), initial),
       h('label', {}, 'Usuario', user),
@@ -174,7 +181,7 @@ async function setupView(v, step, id) {
 
 async function deploy(name, body = {}) {
   await call('POST', `/stacks/${name}/deploy`, body);
-  if (location.hash === '#/stack/' + name) route(); else location.hash = '#/stack/' + name;
+  if (location.hash === '#/stack/' + name) await route(); else location.hash = '#/stack/' + name;
 }
 
 // ---- Lista de stacks ----
@@ -193,7 +200,7 @@ async function paintStacks(v, w) {
       can('operator') && repos.length > 0 && h('button', { onclick: act(async () => {
         const rs = await Promise.allSettled(repos.map(r => call('POST', `/repos/${r.id}/check`)));
         const bad = rs.find(r => r.status === 'rejected');
-        toast(bad ? bad.reason.message : 'Repositorios comprobados'); route();
+        toast(bad ? bad.reason.message : 'Repositorios comprobados'); await route();
       }) }, 'Buscar cambios'),
       can('admin') && h('a', { cls: 'button', href: '#/repos' }, 'Añadir stacks')),
     warning && h('div', { cls: 'notice bad' }, warning),
@@ -287,7 +294,9 @@ async function liveView(v, name, el, data) {
 }
 
 async function loadLog(logs) {
-  const id = logs.open, l = logs[id] ??= { text: '', offset: 0 };
+  const id = logs.open;
+  logs[id] ??= { text: '', offset: 0 };
+  const l = logs[id];
   // Ya terminado, llega en trozos y no habrá más avisos: se lee hasta el final.
   while (!l.done) {
     const { offset } = l, r = await call('GET', `/deployments/${id}/log?offset=${offset}`);
@@ -357,7 +366,7 @@ function repoForm(done, label) {
   const branch = h('input', { value: 'main', required: true });
   const token = h('input', { type: 'password', autocomplete: 'off' });
   return h('form', { onsubmit: act(async () => {
-    const { id } = await call('POST', '/repos', { url: url.value, branch: branch.value, token: token.value }); done(id);
+    const { id } = await call('POST', '/repos', { url: url.value, branch: branch.value, token: token.value }); await done(id);
   }) },
     h('div', { cls: 'fields' }, h('label', {}, 'URL', url), h('label', {}, 'Rama', branch)),
     h('label', {}, 'Token de acceso', h('small', {}, 'Solo para repositorios privados. En GitHub, un token «fine-grained» con permiso Contents de solo lectura.'), token),
@@ -370,7 +379,12 @@ async function reposView(v) {
   show(h('div', { cls: 'head' }, h('h1', {}, 'Repositorios')),
     ...repos.map(repoPanel),
     h('h2', {}, 'Añadir repositorio'),
-    repoForm(() => { toast('Repositorio añadido'); route(); }, 'Añadir'));
+    repoForm(async () => { toast('Repositorio añadido'); await route(); }, 'Añadir'));
+}
+
+function scanNote(f) {
+  if (f.added) return ' ya añadido';
+  return f.running ? ' ya funciona en el NAS' : '';
 }
 
 async function stackPicker(r) {
@@ -378,7 +392,7 @@ async function stackPicker(r) {
   const rows = list.map(f => ({ f, on: h('input', { type: 'checkbox', disabled: f.added, checked: f.added, 'aria-label': f.file }), name: h('input', { value: f.name, disabled: f.added, 'aria-label': 'Nombre de ' + f.file }) }));
   return h('div', {}, h('p', { cls: 'help' }, 'El nombre es el proyecto de Docker Compose. Si el stack ya funciona en el NAS, debe coincidir con el que tiene allí: con otro nombre, los contenedores chocarían y los volúmenes con nombre empezarían vacíos.'),
     ...rows.map(({ f, on, name }) => h('div', { cls: 'scan' }, on, h('div', {}, h('span', { cls: 'mono' }, f.file),
-      h('small', { cls: 'muted' }, f.added ? ' ya añadido' : f.running ? ' ya funciona en el NAS' : '')), name)),
+      h('small', { cls: 'muted' }, scanNote(f))), name)),
     list.length ? h('button', { cls: 'primary', onclick: act(async () => {
       const stacks = rows.filter(x => x.on.checked && !x.f.added).map(x => ({ file: x.f.file, name: x.name.value.trim() }));
       if (!stacks.length) throw new Error('Marca al menos un stack');
@@ -395,9 +409,9 @@ function repoPanel(r) {
       h('button', { onclick: act(scan) }, 'Elegir stacks'),
       h('button', { onclick: act(async () => {
         const t = prompt('Nuevo token de acceso (vacío para quitarlo):'); if (t === null) return;
-        await call('PUT', '/repos/' + r.id, { token: t }); toast('Token actualizado'); route();
+        await call('PUT', '/repos/' + r.id, { token: t }); toast('Token actualizado'); await route();
       }) }, r.hasToken ? 'Cambiar token' : 'Añadir token'),
-      h('button', { cls: 'danger', onclick: act(async () => { if (confirm('¿Quitar este repositorio de Muelle?')) { await call('DELETE', '/repos/' + r.id); route(); } }) }, 'Quitar')),
+      h('button', { cls: 'danger', onclick: act(async () => { if (confirm('¿Quitar este repositorio de Muelle?')) { await call('DELETE', '/repos/' + r.id); await route(); } }) }, 'Quitar')),
     r.lastError && h('div', { cls: 'notice bad' }, r.lastError), found,
     h('details', {}, h('summary', {}, 'Webhook de GitHub (opcional)'),
       h('p', { cls: 'help' }, 'Sin él, los cambios se detectan por sondeo. Para que sea inmediato, crea en GitHub un webhook con el evento «push», tipo application/json y estos datos:'),
@@ -417,7 +431,7 @@ async function usersView(v) {
   show(h('div', { cls: 'head' }, h('h1', {}, 'Usuarios')),
     h('div', { cls: 'list' }, users.map(u => {
       const save = async change => {
-        try { await call('PUT', '/users/' + u.id, { role: u.role, disabled: u.disabled, ...change }); } finally { me = null; route(); }
+        try { await call('PUT', '/users/' + u.id, { role: u.role, disabled: u.disabled, ...change }); } finally { me = null; await route(); }
       };
       const sel = roleSelect(u.role);
       sel.setAttribute('aria-label', 'Rol de ' + u.username);
@@ -430,12 +444,12 @@ async function usersView(v) {
           u.id !== me.id && h('button', { onclick: act(() => passwordFor(u)) }, 'Contraseña'),
           u.id !== me.id && h('button', { onclick: act(() => save({ disabled: !u.disabled })) }, u.disabled ? 'Activar' : 'Desactivar'),
           u.id !== me.id && h('button', { cls: 'danger', onclick: act(async () => {
-            if (confirm(`¿Eliminar a ${u.username}?`)) { await call('DELETE', '/users/' + u.id); route(); }
+            if (confirm(`¿Eliminar a ${u.username}?`)) { await call('DELETE', '/users/' + u.id); await route(); }
           }) }, 'Eliminar')));
     })),
     h('h2', {}, 'Añadir usuario'),
     h('form', { onsubmit: act(async () => {
-      await call('POST', '/users', { username: name.value, password: pw.value, role: role.value }); toast('Usuario añadido'); route();
+      await call('POST', '/users', { username: name.value, password: pw.value, role: role.value }); toast('Usuario añadido'); await route();
     }) },
       h('div', { cls: 'fields' }, h('label', {}, 'Usuario', name), h('label', {}, 'Rol', role)),
       h('label', {}, 'Contraseña inicial', h('small', {}, 'Al menos 12 caracteres. Podrá cambiarla en su cuenta.'), pw),
@@ -465,6 +479,26 @@ async function accountView() {
 }
 
 // ---- Rutas ----
+const VIEWS = { repos: reposView, users: usersView, account: accountView, setup: setupView };
+function viewFor(page, arg) {
+  if (page === 'stack' && arg) return stackView;
+  return Object.hasOwn(VIEWS, page) ? VIEWS[page] : stacksView;
+}
+
+// paintBar muestra el usuario y marca en el menú la página actual.
+function paintBar(page) {
+  bar.hidden = false;
+  document.getElementById('avatar').textContent = me.username[0];
+  document.getElementById('account-name').textContent = me.username;
+  document.getElementById('account-role').textContent = ROLES[me.role];
+  settingsOpen.hidden = submenu.hidden = !can('admin');
+  const current = '#/' + (page === 'stack' ? '' : page);
+  for (const a of bar.querySelectorAll('.nav-item[href]')) {
+    if (a.hash === current) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  }
+  if (menuPage !== page) { menuPage = page; showSettings(can('admin') && !!submenu.querySelector('[aria-current]')); }
+}
+
 async function route() {
   watch(null);
   const v = ++view, [, page = '', arg] = location.hash.split('/'), id = location.hash.split('/')[3];
@@ -472,20 +506,17 @@ async function route() {
     me ??= await call('GET', '/me');
     if (v !== view) return;
     connect();
-    bar.hidden = false;
-    document.getElementById('avatar').textContent = me.username[0];
-    document.getElementById('account-name').textContent = me.username;
-    document.getElementById('account-role').textContent = ROLES[me.role];
-    settingsOpen.hidden = submenu.hidden = !can('admin');
-    for (const a of bar.querySelectorAll('.nav-item[href]')) {
-      if (a.hash === '#/' + (page === 'stack' ? '' : page)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
-    }
-    if (menuPage !== page) { menuPage = page; showSettings(can('admin') && !!submenu.querySelector('[aria-current]')); }
-    const fn = page === 'stack' && arg ? stackView : page === 'repos' ? reposView : page === 'users' ? usersView : page === 'account' ? accountView : page === 'setup' ? setupView : stacksView;
-    await fn(v, arg, id);
+    paintBar(page);
+    await viewFor(page, arg)(v, arg, id);
   } catch (e) { if (v === view) show(h('div', { cls: 'notice bad' }, e.message)); }
 }
-async function logout() { await call('POST', '/logout').catch(() => {}); await showLogin(); }
+async function logout() {
+  try { await call('POST', '/logout'); } catch (e) {
+    // Sin me, la sesión ya había caducado. Si no, sigue abierta y hay que decirlo.
+    if (me) { toast('No se ha podido cerrar la sesión: ' + e.message); return; }
+  }
+  await showLogin();
+}
 document.getElementById('logout').onclick = logout;
 
 // Los ajustes entran deslizándose en el sitio del menú principal.
@@ -497,4 +528,4 @@ function showSettings(open) { menu.toggleAttribute('data-settings', open); setti
 settingsOpen.onclick = () => { showSettings(true); settingsBack.focus({ preventScroll: true }); };
 settingsBack.onclick = () => { showSettings(false); settingsOpen.focus({ preventScroll: true }); };
 addEventListener('hashchange', route);
-route();
+void route();

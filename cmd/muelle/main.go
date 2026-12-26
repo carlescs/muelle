@@ -101,7 +101,7 @@ func serve() error {
 		return err
 	}
 	engine := deploy.New(st, git.New(dir, "http:https"), docker.New(dir))
-	srv := server.New(ctx, engine, users)
+	srv := server.New(engine, users)
 	if srv.Warning = engine.Docker.MountWarning(ctx); srv.Warning != "" {
 		log.Print("AVISO: ", srv.Warning)
 	}
@@ -111,7 +111,7 @@ func serve() error {
 	wg.Go(func() { engine.Poll(ctx, every) })
 	wg.Go(func() { engine.WatchContainers(ctx) })
 
-	ui := srv.UI()
+	ui := srv.UI(ctx)
 	if env("MUELLE_BLOCK_CONTAINERS", "false") == "true" {
 		ui = server.BlockPeers(ui)
 	}
@@ -119,7 +119,7 @@ func serve() error {
 	// Dos puertos: el de webhooks se puede publicar en internet sin exponer la interfaz.
 	servers := []*http.Server{
 		{Addr: ":8080", Handler: ui, ReadHeaderTimeout: 10 * time.Second},
-		{Addr: ":8081", Handler: srv.Hooks(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second},
+		{Addr: ":8081", Handler: srv.Hooks(ctx), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second},
 	}
 	failed := make(chan error, len(servers))
 	for _, s := range servers {

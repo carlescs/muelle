@@ -23,9 +23,13 @@ import (
 )
 
 const (
-	Password      = "contraseña-larga" // del usuario admin
-	SetupPassword = "clave-inicial-1"
-	Sleeper       = "services:\n  app:\n    image: busybox\n    command: sleep 600\n"
+	Sleeper = "services:\n  app:\n    image: busybox\n    command: sleep 600\n"
+)
+
+// Contraseñas de las pruebas, distintas en cada ejecución.
+var (
+	Password      = "contraseña-" + auth.RandomHex(4) // del usuario admin
+	SetupPassword = "inicial-" + auth.RandomHex(4)
 )
 
 func Must(t *testing.T, err error) {
@@ -72,8 +76,9 @@ func DB(t *testing.T) *pgxpool.Pool {
 	cfg.ConnConfig.RuntimeParams["search_path"] = schema
 	db, err := pgxpool.NewWithConfig(ctx, cfg)
 	Must(t, err)
+	// El nombre del esquema ya está en la conexión, y %I lo escribe como identificador.
 	for i := 0; ; i++ {
-		if _, err = db.Exec(ctx, "CREATE SCHEMA "+schema); err == nil {
+		if _, err = db.Exec(ctx, "DO $$ BEGIN EXECUTE format('CREATE SCHEMA %I', current_setting('search_path')); END $$"); err == nil {
 			break
 		}
 		if i > 100 {
@@ -81,7 +86,10 @@ func DB(t *testing.T) *pgxpool.Pool {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	t.Cleanup(func() { db.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE"); db.Close() })
+	t.Cleanup(func() {
+		db.Exec(ctx, "DO $$ BEGIN EXECUTE format('DROP SCHEMA %I CASCADE', current_setting('search_path')); END $$")
+		db.Close()
+	})
 	return db
 }
 
