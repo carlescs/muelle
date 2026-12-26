@@ -3,6 +3,12 @@ updates:
   - package-ecosystem: gomod
     directory: /
     schedule: {interval: weekly}
+  # Tras actualizar Tailwind hay que regenerar el CSS (npm run build en web/).
+  - package-ecosystem: npm
+    directory: /web
+    schedule: {interval: weekly}
+    groups:
+      tailwind: {patterns: ['*tailwind*']}
   - package-ecosystem: github-actions
     directory: /
     schedule: {interval: weekly}
