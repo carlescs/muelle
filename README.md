@@ -179,5 +179,5 @@ Las pruebas necesitan Docker: arrancan un PostgreSQL temporal. Para usar otro, d
 Los estilos usan Tailwind. El CSS generado, `internal/server/static/style.css`, está en el repositorio, así que para compilar Muelle basta con Go. Si cambias `web/style.css` o las clases de `index.html` y `app.js`, regenéralo y súbelo también (CI lo comprueba):
 
 ```bash
-cd web && npm ci && npm run build
+cd web && npm ci --ignore-scripts && npm run build
 ```

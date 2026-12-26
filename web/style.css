@@ -25,23 +25,19 @@
   @apply flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg px-1 text-xs font-medium text-muted no-underline max-md:-outline-offset-2;
   @apply hover:text-ink aria-[current]:font-semibold aria-[current]:text-accent;
   @apply md:min-h-10 md:flex-none md:flex-row md:justify-start md:gap-3 md:px-3 md:text-[15px] md:hover:bg-hover md:aria-[current]:bg-hover;
-  & svg { @apply size-6 shrink-0 md:size-5; }
-}
-
-/* El menú principal y el de ajustes ocupan la misma celda y se deslizan juntos: en fila en la barra
-   del móvil, en columna en la lateral. El que sale se oculta al terminar, para que no reciba el foco. */
-@utility menu-panel {
-  @apply flex min-w-0 [grid-area:1/1] md:flex-col md:gap-1;
-  transition: translate .25s ease, visibility 0s;
-  @variant motion-reduce { transition: none; }
-  #menu[data-settings] &:first-child, #menu:not([data-settings]) &:last-child {
-    visibility: hidden; transition-delay: 0s, .25s;
-  }
-  #menu[data-settings] &:first-child { translate: -110%; }
-  #menu:not([data-settings]) &:last-child { translate: 110%; }
+  @apply [&_svg]:size-6 [&_svg]:shrink-0 md:[&_svg]:size-5;
 }
 
 @layer components {
+/* El menú principal y el de ajustes ocupan la misma celda y se deslizan juntos: en fila en la barra
+   del móvil, en columna en la lateral. El que sale se oculta al terminar, para que no reciba el foco. */
+.menu-panel { grid-area: 1 / 1; display: flex; min-width: 0; transition: translate .25s ease, visibility 0s; }
+#menu[data-settings] .menu-panel:first-child, #menu:not([data-settings]) .menu-panel:last-child { visibility: hidden; transition-delay: 0s, .25s; }
+#menu[data-settings] .menu-panel:first-child { translate: -110%; }
+#menu:not([data-settings]) .menu-panel:last-child { translate: 110%; }
+@media (width >= 48rem) { .menu-panel { flex-direction: column; gap: 4px; } }
+@media (prefers-reduced-motion: reduce) { #menu .menu-panel { transition: none; } }
+
 /* Alto de la barra inferior del móvil; cero cuando el menú va al lado o no se muestra. */
 :root { --tabbar: 0px; }
 @media (width < 48rem) { :root:has(#bar:not([hidden])) { --tabbar: calc(3.5rem + 1px + env(safe-area-inset-bottom)); } }

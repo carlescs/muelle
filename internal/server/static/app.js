@@ -403,7 +403,7 @@ async function route() {
     await fn(v, arg, id);
   } catch (e) { if (v === view) show(h('div', { cls: 'notice bad' }, e.message)); }
 }
-async function logout() { await call('POST', '/logout').catch(() => {}); showLogin(); }
+async function logout() { await call('POST', '/logout').catch(() => {}); await showLogin(); }
 document.getElementById('logout').onclick = logout;
 
 // Los ajustes entran deslizándose en el sitio del menú principal.
