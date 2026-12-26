@@ -132,10 +132,7 @@ func (e *Engine) execute(ctx context.Context, d *model.Deployment) {
 	f, err := os.OpenFile(e.Store.LogPath(d.ID), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err == nil {
 		defer f.Close()
-		dctx, cancel := context.WithTimeout(ctx, e.deployTimeout)
-		go e.followLog(dctx, f, d.ID)
-		err = e.deploy(dctx, d, f)
-		cancel()
+		err = e.deployWithTimeout(ctx, d, f)
 	}
 	d.Finished, d.Status = time.Now(), model.Success
 	if err != nil {
@@ -149,6 +146,14 @@ func (e *Engine) execute(ctx context.Context, d *model.Deployment) {
 		}
 	}
 	log.Printf("despliegue #%d de %s (%s): %s %s", d.ID, d.Stack, d.Trigger, d.Status, d.Error)
+}
+
+// deployWithTimeout despliega con un plazo y avisa de lo que se va registrando en f.
+func (e *Engine) deployWithTimeout(ctx context.Context, d *model.Deployment, f *os.File) error {
+	ctx, cancel := context.WithTimeout(ctx, e.deployTimeout)
+	defer cancel()
+	go e.followLog(ctx, f, d.ID)
+	return e.deploy(ctx, d, f)
 }
 
 func (e *Engine) deploy(ctx context.Context, d *model.Deployment, out io.Writer) error {
@@ -204,7 +209,7 @@ func (e *Engine) deploy(ctx context.Context, d *model.Deployment, out io.Writer)
 	up := []string{"up", "-d", "--remove-orphans"}
 	var images map[string]string
 	if target == nil {
-		if err := c.Run(ctx, "pull", "--ignore-buildable"); err != nil {
+		if err := c.Pull(ctx); err != nil {
 			return err
 		}
 		up = append(up, "--build")

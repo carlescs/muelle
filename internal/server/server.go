@@ -25,7 +25,6 @@ var staticFS embed.FS
 type Server struct {
 	Warning string // aviso permanente en la interfaz
 
-	ctx    context.Context // vive lo que el proceso, no lo que una petición
 	engine *deploy.Engine
 	store  *store.Store
 	git    *git.Client
@@ -33,8 +32,8 @@ type Server struct {
 	users  *auth.Service
 }
 
-func New(ctx context.Context, e *deploy.Engine, users *auth.Service) *Server {
-	return &Server{ctx: ctx, engine: e, store: e.Store, git: e.Git, docker: e.Docker, users: users}
+func New(e *deploy.Engine, users *auth.Service) *Server {
+	return &Server{engine: e, store: e.Store, git: e.Git, docker: e.Docker, users: users}
 }
 
 var statusOf = map[model.Kind]int{
@@ -65,7 +64,7 @@ func apiLimit(limit int64, h handler) http.HandlerFunc {
 			if errors.As(err, &known) {
 				code, msg = statusOf[known.Kind], err.Error()
 			} else {
-				log.Printf("%s %s: %v", r.Method, r.URL.Path, err)
+				log.Printf("%s %q: %v", r.Method, r.URL.Path, err)
 			}
 			v = map[string]string{"error": msg}
 		} else if v == nil {
@@ -87,8 +86,9 @@ func decode(r *http.Request, v any) error {
 
 func healthz(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok\n") }
 
-// UI atiende la interfaz y su API.
-func (s *Server) UI() http.Handler {
+// UI atiende la interfaz y su API. ctx vive lo que el proceso, no lo que una petición: al
+// terminar se cierran las conexiones que siguen abiertas.
+func (s *Server) UI(ctx context.Context) http.Handler {
 	static, _ := fs.Sub(staticFS, "static")
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthz)
@@ -108,7 +108,7 @@ func (s *Server) UI() http.Handler {
 			return h(w, r.WithContext(context.WithValue(r.Context(), userKey{}, u)))
 		}))
 	}
-	mux.HandleFunc("GET /api/events", s.events)
+	mux.HandleFunc("GET /api/events", func(w http.ResponseWriter, r *http.Request) { s.events(ctx, w, r) })
 	handle("POST /api/logout", auth.Viewer, s.logout)
 	handle("GET /api/me", auth.Viewer, s.me)
 	handle("PUT /api/me/password", auth.Viewer, s.changePassword)

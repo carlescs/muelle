@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -17,11 +18,12 @@ import (
 	"github.com/carlescs/muelle/internal/model"
 )
 
-// Hooks atiende solo los webhooks, para poder publicarlos sin la interfaz.
-func (s *Server) Hooks() http.Handler {
+// Hooks atiende solo los webhooks, para poder publicarlos sin la interfaz. ctx vive
+// lo que el proceso: las comprobaciones siguen después de responder.
+func (s *Server) Hooks(ctx context.Context) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthz)
-	mux.HandleFunc("POST /hooks/repo/{id}", apiLimit(maxPush, s.hookGitHub))
+	mux.HandleFunc("POST /hooks/repo/{id}", apiLimit(maxPush, func(_ http.ResponseWriter, r *http.Request) (any, error) { return s.hookGitHub(ctx, r) }))
 	mux.HandleFunc("POST /hooks/stack/{name}", api(s.hookCI))
 	mux.HandleFunc("GET /hooks/stack/{name}/deployments/{id}", api(s.hookStatus))
 	return mux
@@ -36,7 +38,7 @@ const maxPush = 5 << 20
 var pushSlots = make(chan struct{}, 4)
 
 // hookGitHub recibe los webhooks de GitHub (también los de Gitea y Forgejo).
-func (s *Server) hookGitHub(_ http.ResponseWriter, r *http.Request) (any, error) {
+func (s *Server) hookGitHub(ctx context.Context, r *http.Request) (any, error) {
 	st := s.store.Snapshot()
 	repo := st.Repo(r.PathValue("id"))
 	if repo == nil || repo.HookSecret == "" {
@@ -73,7 +75,7 @@ func (s *Server) hookGitHub(_ http.ResponseWriter, r *http.Request) (any, error)
 		return map[string]string{"ignored": push.Ref}, nil
 	}
 	go func() { // GitHub corta a los 10 segundos
-		if err := s.engine.CheckRepo(s.ctx, repo.ID); err != nil {
+		if err := s.engine.CheckRepo(ctx, repo.ID); err != nil {
 			log.Printf("webhook de %s: %v", repo.URL, err)
 		}
 	}()
