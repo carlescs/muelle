@@ -19,7 +19,12 @@ function toast(msg) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.classList.remove('on'), 5000);
 }
 
+// Parte de la ruta puede salir de la dirección de la página. Sin puntos, barras invertidas ni
+// barras dobles, un enlace preparado no puede llevar la petición a otro sitio.
+const API_PATH = /^(?:\/[\w-]+)+(?:\?[\w.~!*'()%=&-]*)?$/;
+
 async function call(method, path, body) {
+  if (!API_PATH.test(path)) throw new Error('No existe');
   const res = await fetch('/api' + path, {
     method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined,
   });
