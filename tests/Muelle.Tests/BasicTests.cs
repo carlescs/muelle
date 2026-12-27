@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using Muelle.Command;
 using Muelle.Common;
@@ -119,6 +121,18 @@ public class BasicTests : Test
         Assert.Empty(names.Except(allowed));
         Assert.Contains("HOME=/datos/home\n", res.Text);
         Assert.Contains("PROPIA=sí\n", res.Text);
+    }
+
+    /// <summary>Un programa no puede leer lo que Muelle tiene abierto, ni retener la salida de otro.</summary>
+    [Fact]
+    public async Task CommandsInheritNoFiles()
+    {
+        var c = new Commands("/datos");
+        using var file = File.OpenRead("/etc/passwd");
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var all = await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => c.CaptureAsync("sh", ["-c", "ls -l /proc/$$/fd"], [], Ct)));
+        foreach (var res in all) Assert.Equal(["0", "1", "2"], res.Text.Split('\n').Where(l => l.Contains(" -> ")).Select(l => l.Split(" -> ")[0].Split(' ')[^1]));
     }
 
     [Fact]

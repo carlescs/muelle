@@ -1,0 +1,20 @@
+{
+  "defaultAction": "SCMP_ACT_ALLOW",
+  "syscalls": [
+    {
+      "comment": "Lo que añadieron los núcleos posteriores al 4.4, el de muchos NAS de Synology: responden ENOSYS, como allí. Falta statx, porque lo necesita el propio runc.",
+      "names": [
+        "cachestat", "clone3", "close_range", "copy_file_range", "epoll_pwait2", "faccessat2", "fchmodat2",
+        "fsconfig", "fsmount", "fsopen", "fspick", "futex_requeue", "futex_wait", "futex_waitv", "futex_wake",
+        "io_pgetevents", "io_uring_enter", "io_uring_register", "io_uring_setup",
+        "landlock_add_rule", "landlock_create_ruleset", "landlock_restrict_self", "map_shadow_stack",
+        "memfd_secret", "mount_setattr", "move_mount", "open_tree", "openat2",
+        "pidfd_getfd", "pidfd_open", "pidfd_send_signal", "pkey_alloc", "pkey_free", "pkey_mprotect",
+        "preadv2", "process_madvise", "process_mrelease", "pwritev2", "quotactl_fd", "rseq",
+        "set_mempolicy_home_node"
+      ],
+      "action": "SCMP_ACT_ERRNO",
+      "errnoRet": 38
+    }
+  ]
+}

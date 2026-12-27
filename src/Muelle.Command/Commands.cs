@@ -44,12 +44,13 @@ public sealed class Commands
         using var stdin = File.OpenNullHandle();
         using var output = new Pipe(onOutput);
         using var error = onError == null ? null : new Pipe(onError);
+        // Sin InheritedHandles: necesita Linux 5.11, y muchos NAS tienen uno anterior. No hace falta,
+        // porque .NET abre todo de forma que los programas no lo hereden.
         var start = new ProcessStartInfo(Find(program), args)
         {
             StandardInputHandle = stdin,
             StandardOutputHandle = output.Writer,
             StandardErrorHandle = (error ?? output).Writer,
-            InheritedHandles = [],
         };
         start.Environment.Clear();
         start.Environment["HOME"] = home;

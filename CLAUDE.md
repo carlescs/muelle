@@ -19,7 +19,7 @@ cd web && npm ci --ignore-scripts && npm run build    # regenera src/Muelle.Serv
 
 - Muchas pruebas necesitan PostgreSQL. Sin `MUELLE_TEST_DATABASE_URL`, `Testkit/Postgres.cs` arranca uno con Docker; cada prueba usa su propio esquema.
 - Los despliegues reales (`RealDockerTests.cs`) salen como omitidos si no hay Docker, y se quitan con `--filter-not-trait Category=Docker`. CI sí los ejecuta.
-- Las pruebas corren con JIT. Lo que solo falla con AOT lo detecta `AppTests.Serves` con `MUELLE_TEST_BINARY` apuntando al programa publicado o a `tests/imagen.sh`; CI lo hace con la imagen de cada arquitectura.
+- Las pruebas corren con JIT. Lo que solo falla con AOT lo detecta `AppTests.Serves` con `MUELLE_TEST_BINARY` apuntando al programa publicado, a `tests/imagen.sh` o a `tests/imagen-nucleo-antiguo.sh`; CI lo hace con la imagen de cada arquitectura.
 - `style.css` de `static/` es generado, pero va en el repositorio. Regenéralo y súbelo si cambias `web/style.css` o las clases de `index.html` o `app.js`; CI falla si no coincide.
 - Los commits siguen Conventional Commits y deciden la versión que se publica al llegar a `main` (`.github/version.sh`): `feat:` sube la menor, `fix:`, `perf:` y `revert:` el parche, y `!` o un pie `BREAKING CHANGE:` la mayor. CI rechaza en los pull requests los que no siguen el formato. No crees los tags a mano.
 - CI también busca vulnerabilidades en los paquetes de NuGet y, en los pull requests, el control de calidad de Lydius.
@@ -54,5 +54,6 @@ Todas están en `tests/Muelle.Tests` (xUnit v3) y heredan de `Test`, que limpia 
 
 ## Restricciones
 
+- El núcleo del NAS puede ser antiguo (4.4): no uses opciones de .NET que necesiten uno posterior, como `ProcessStartInfo.InheritedHandles`. `tests/imagen-nucleo-antiguo.sh` lo simula.
 - La imagen base `docker:29-cli` está probada con el Docker antiguo de Container Manager (20.10 y 24): no subas de versión mayor sin comprobarlo.
 - `MUELLE_DATA_DIR` debe tener la misma ruta dentro y fuera del contenedor, o los volúmenes relativos apuntarían a otra carpeta del NAS.
