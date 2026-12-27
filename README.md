@@ -9,6 +9,7 @@ Despliega stacks de Docker Compose desde Git en un NAS Synology. Dos contenedore
 - **Sin corte, si lo pides.** El contenedor antiguo sigue sirviendo hasta que el nuevo [supera su healthcheck](#actualizar-sin-corte).
 - **Usuarios y roles.** Cada despliegue manual guarda quién lo lanzó.
 - **En tiempo real.** El estado, los contenedores y el registro se actualizan solos en cuanto cambian.
+- **Imágenes nuevas.** Avisa de las [actualizaciones](#actualizaciones-de-imágenes) y enseña sus notas de versión.
 - **Simulación.** Enseña qué contenedores se crearían o recrearían, sin tocarlos.
 
 ## Instalar en el NAS
@@ -128,6 +129,24 @@ Ten en cuenta que:
 sudo docker exec -it -e HOME=/volume1/docker/muelle/data/home muelle docker login ghcr.io
 ```
 
+## Actualizaciones de imágenes
+
+Cada 6 horas, y cuando un stack cambia de imágenes, Muelle pregunta a los registros si hay algo nuevo. No descarga ni despliega nada: lo enseña en la página del stack, donde también se puede comprobar al momento. Distingue dos casos:
+
+- **El mismo tag apunta a otra imagen** (`:latest`, `:18-alpine`): se instala al desplegar.
+- **Hay un tag con una versión más alta** (`v3.1.2` → `v3.2.0`): cambia el tag en Git. Solo se comparan tags con la misma forma, así que `18-alpine` avisa de `19-alpine`, pero no de `19` ni de `19.1-alpine`.
+
+No se comprueban las imágenes construidas en el NAS ni las que quedan fijadas por su digest tras una vuelta atrás.
+
+**Novedades** enseña las notas de las versiones que hay entre la tuya y la nueva. Salen de las *releases* de GitHub del repositorio que indica la imagen (`org.opencontainers.image.source`). Si no lo indica, como las oficiales de Docker Hub, o indica otro, ponlo en el servicio:
+
+```yaml
+    labels:
+      muelle.source: https://github.com/redis/redis
+```
+
+Si no se sabe qué versión está en marcha, se enseñan las cinco últimas. GitHub admite 60 consultas por hora sin identificarse; para tener más, o para leer repositorios privados, pon en `.env` un token en `MUELLE_GITHUB_TOKEN`.
+
 ## Webhooks
 
 Van en un puerto aparte (8081) que no incluye la web. Para publicarlos con Traefik, pon en `.env` `MUELLE_PUBLIC_HOOKS=true` y `MUELLE_HOOKS_HOST=muelle-hooks.tudominio`. Sin webhooks, Git se sondea cada 2 minutos y no hace falta abrir nada.
@@ -179,6 +198,8 @@ Con `MUELLE_BIND=127.0.0.1` en `.env`, el puerto 8085 deja de estar abierto en l
 | `MUELLE_DATA_DIR` | `/volume1/docker/muelle` | El `compose.yaml` pone `/volume1/docker/muelle/data`. Debe montarse con la misma ruta dentro y fuera |
 | `MUELLE_BLOCK_CONTAINERS` | `false` | `true` rechaza en la interfaz las conexiones de otros contenedores |
 | `MUELLE_POLL_INTERVAL` | `2m` | Mínimo `10s` |
+| `MUELLE_UPDATE_INTERVAL` | `6h` | Cada cuánto se buscan imágenes nuevas. Mínimo `15m` |
+| `MUELLE_GITHUB_TOKEN` | | Token de GitHub para leer las notas de versión. Opcional |
 
 ## Versiones
 
@@ -194,6 +215,8 @@ internal/
   store/           PostgreSQL y migraciones (migrations/*.sql)
   auth/            usuarios, contraseñas y sesiones
   git/, docker/    clientes de los programas git y docker
+  registry/        consultas a los registros de imágenes
+  updates/         imágenes nuevas y notas de versión
   command/         entorno con el que se ejecutan
   deploy/          cola, despliegue, vuelta atrás y vigilancia de Git
   server/          rutas HTTP, webhooks e interfaz (static/)
@@ -201,7 +224,7 @@ internal/
 web/               fuente de los estilos (Tailwind)
 ```
 
-Las dependencias van en un solo sentido: `server` → `deploy` → `store`, `git`, `docker` → `model`; `events` no depende de ninguno. Para cambiar la base de datos, añade otro fichero `.sql`; no edites los ya publicados.
+Las dependencias van en un solo sentido: `server` → `deploy` → `store`, `git`, `docker` → `model`, y `server` → `updates` → `store`, `docker`, `registry`; `events` no depende de ninguno. Para cambiar la base de datos, añade otro fichero `.sql`; no edites los ya publicados.
 
 ## Desarrollo
 

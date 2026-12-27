@@ -30,12 +30,13 @@ type stackView struct {
 	File       string            `json:"file"`
 	AutoDeploy bool              `json:"autoDeploy"`
 	Pending    bool              `json:"pending"` // hay cambios en Git sin desplegar
+	Updates    int               `json:"updates"` // servicios con imágenes nuevas
 	Last       *model.Deployment `json:"last"`
 	Current    *model.Deployment `json:"current"` // último correcto
 }
 
-func viewStack(st *model.State, x *model.Stack) stackView {
-	v := stackView{Name: x.Name, RepoID: x.RepoID, File: x.File, AutoDeploy: x.AutoDeploy,
+func (s *Server) viewStack(st *model.State, x *model.Stack) stackView {
+	v := stackView{Name: x.Name, RepoID: x.RepoID, File: x.File, AutoDeploy: x.AutoDeploy, Updates: s.updates.Result(x.Name).Count(),
 		Last:    st.Last(x.Name, func(d *model.Deployment) bool { return d.Status != model.Superseded }),
 		Current: st.Last(x.Name, model.Succeeded)}
 	v.Pending = v.Current != nil && x.HeadTree != "" && x.HeadTree != v.Current.Tree
@@ -53,7 +54,7 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 		repos = append(repos, repoView{Repo: x, HasToken: x.Token != ""})
 	}
 	for _, x := range st.Stacks {
-		stacks = append(stacks, viewStack(&st, x))
+		stacks = append(stacks, s.viewStack(&st, x))
 	}
 	slices.SortFunc(stacks, func(a, b stackView) int { return strings.Compare(a.Name, b.Name) })
 	return map[string]any{"repos": repos, "stacks": stacks, "warning": s.Warning}, nil
@@ -112,7 +113,7 @@ func (s *Server) stackDetail(_ http.ResponseWriter, r *http.Request) (any, error
 	if userOf(r).Role != auth.Admin { // las variables contienen contraseñas
 		x.Env, x.HookSecret = "", ""
 	}
-	out := map[string]any{"stack": x, "summary": viewStack(&st, x), "deployments": deps}
+	out := map[string]any{"stack": x, "summary": s.viewStack(&st, x), "deployments": deps, "updates": s.updates.Result(x.Name)}
 	cs, err := s.docker.Containers(r.Context(), x.Name)
 	if err != nil {
 		out["dockerError"] = err.Error()
@@ -196,6 +197,28 @@ func (s *Server) preview(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	res["output"] = out.String()
 	return res, nil
+}
+
+// checkUpdates busca imágenes nuevas sin esperar a la siguiente comprobación.
+func (s *Server) checkUpdates(_ http.ResponseWriter, r *http.Request) (any, error) {
+	st, name := s.store.Snapshot(), r.PathValue("name")
+	if st.Stack(name) == nil {
+		return nil, model.ErrNotFound
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
+	defer cancel()
+	if err := s.updates.Check(ctx, name); err != nil {
+		return nil, model.Error{Kind: model.KindUnavailable, Message: "No se ha podido comprobar: " + err.Error()}
+	}
+	return s.updates.Result(name), nil
+}
+
+func (s *Server) releaseNotes(_ http.ResponseWriter, r *http.Request) (any, error) {
+	st, name := s.store.Snapshot(), r.PathValue("name")
+	if st.Stack(name) == nil {
+		return nil, model.ErrNotFound
+	}
+	return s.updates.Notes(r.Context(), name, r.PathValue("service"))
 }
 
 func (s *Server) containerLogs(_ http.ResponseWriter, r *http.Request) (any, error) {

@@ -226,13 +226,15 @@ async function paintStacks(v, w) {
       h('div', {}, statusOf(s.last)),
       h('div', { cls: 'info' }, s.last ? [
         h('div', { cls: 'clip', title: s.last.error || s.last.message }, s.last.error || s.last.message || '…'),
-        h('small', {}, [ago(s.last.finished ?? s.last.created), version(s.last), s.pending && 'cambios sin desplegar'].filter(Boolean).join(' · ')),
-      ] : h('small', {}, s.file)),
+        h('small', {}, [ago(s.last.finished ?? s.last.created), version(s.last), s.pending && 'cambios sin desplegar', updateCount(s.updates)].filter(Boolean).join(' · ')),
+      ] : h('small', {}, [s.file, updateCount(s.updates)].filter(Boolean).join(' · '))),
       h('div', { cls: 'actions' }, can('operator') && h('button', { cls: s.pending ? 'primary' : '', disabled: active(s.last), onclick: act(() => deploy(s.name)) }, 'Desplegar')),
     ))) : h('div', { cls: 'list empty' }, h('h2', {}, 'Todavía no hay stacks'),
       h('p', { cls: 'muted' }, can('admin') ? 'Añade un repositorio Git con ficheros compose y elige cuáles quieres gestionar desde aquí.' : 'Un administrador tiene que añadirlos.'),
       can('admin') && h('a', { cls: 'button', href: '#/repos' }, 'Añadir un repositorio')));
 }
+
+const updateCount = n => n > 0 && (n === 1 ? '1 actualización de imagen' : `${n} actualizaciones de imágenes`);
 
 // ---- Detalle de un stack ----
 async function stackView(v, name) {
@@ -285,7 +287,21 @@ async function stackView(v, name) {
 // liveView repinta solo lo que cambia, para no pisar lo que se esté escribiendo en el formulario.
 async function liveView(v, name, el, data) {
   const logs = {}, seen = new Set(); // seen: despliegues cuyo registro ya se abrió solo
-  const paint = () => { if (v === view) paintLive(name, el, data, logs, toggle); };
+  // Notas de versión abiertas, por servicio. Se conserva el elemento al repintar, con lo que se haya desplegado en él.
+  const notes = {
+    open: {},
+    toggle: async s => {
+      if (notes.open[s.service]) delete notes.open[s.service];
+      else notes.open[s.service] = notesPanel(await call('GET', `/stacks/${name}/updates/${encodeURIComponent(s.service)}/notes`));
+      paint();
+    },
+    check: async () => {
+      const r = await call('POST', `/stacks/${name}/updates`), n = r.services.filter(hasUpdate).length;
+      data.updates = r; notes.open = {}; paint();
+      toast(n ? updateCount(n) : 'No hay imágenes nuevas');
+    },
+  };
+  const paint = () => { if (v === view) paintLive(name, el, data, logs, toggle, notes); };
   const toggle = async id => { logs.open = logs.open === id ? 0 : id; if (logs.open) await loadLog(logs); paint(); };
   const update = async () => {
     const last = data.deployments[0];
@@ -332,7 +348,51 @@ function growLog(el, text) {
   if (stick) pre.scrollTop = 1e9;
 }
 
-function paintLive(name, el, data, logs, toggle) {
+const hasUpdate = s => s.rebuilt || s.newerTag;
+
+function updateText(s) {
+  const out = [];
+  if (s.rebuilt) {
+    const to = s.latest && s.latest !== s.version ? ` (${s.latest})` : '';
+    out.push(`Hay una imagen más reciente${to}. ` + (s.pinned ? 'Cambia el digest en el compose para usarla.' : 'Se instala al desplegar.'));
+  }
+  if (s.newerTag) out.push(`Hay una versión más nueva: ${s.newerTag}. Cambia el tag en el compose para usarla.`);
+  return out;
+}
+
+function updatesSection(u, notes) {
+  const shown = (u?.services ?? []).filter(s => hasUpdate(s) || s.error);
+  return [
+    h('div', { cls: 'head section' }, h('h2', { cls: 'grow' }, 'Actualizaciones'),
+      can('operator') && h('button', { onclick: act(notes.check) }, 'Buscar actualizaciones')),
+    shown.length > 0 && h('div', { cls: 'list' }, shown.map(s => h('div', { cls: 'row update' },
+      h('div', {}, h('strong', {}, s.service), h('small', { cls: 'mono' }, s.image)),
+      h('div', { cls: 'info' }, updateText(s).map(t => h('div', {}, t)),
+        s.version && h('small', {}, 'En marcha: ' + s.version),
+        s.error && h('small', {}, 'No se ha podido comprobar del todo: ' + s.error)),
+      h('div', { cls: 'actions' },
+        hasUpdate(s) && h('button', { cls: 'quiet', 'aria-expanded': String(!!notes.open[s.service]), onclick: act(() => notes.toggle(s)) }, 'Novedades')),
+      notes.open[s.service]))),
+    h('p', { cls: 'help' }, u ? `${shown.length ? 'Comprobado' : 'Sin imágenes nuevas. Comprobado'} ${ago(u.checked)}.` : 'Aún no se ha comprobado.'),
+  ].filter(Boolean);
+}
+
+const external = (href, text) => h('a', { href, target: '_blank', rel: 'noreferrer' }, text);
+
+function notesHeading(n) {
+  if (!n.releases.length) return 'El proyecto no publica notas de versión en GitHub.';
+  if (!n.to) return 'No se puede relacionar tu imagen con las versiones publicadas. Estas son las últimas:';
+  return n.from === n.to ? `Las dos imágenes son de la versión ${n.to}:` : `Cambios de ${n.from} a ${n.to}:`;
+}
+
+// notesPanel enseña el Markdown tal cual: lo escribe gente ajena y así no hay HTML que limpiar.
+const notesPanel = n => h('div', { cls: 'notes' }, h('p', {}, notesHeading(n)),
+  n.releases.map((r, i) => h('details', { open: i === 0 },
+    h('summary', {}, r.name || r.tag_name, h('small', {}, ago(r.published_at))),
+    h('div', { cls: 'notes-body' }, r.body?.trim() || 'Sin descripción.'), external(r.html_url, 'Ver en GitHub'))),
+  h('p', {}, n.more && 'Hay más versiones que no se muestran aquí. ', external(n.url, 'Todas las versiones')));
+
+function paintLive(name, el, data, logs, toggle, notes) {
   const current = data.summary.current;
   const old = el.querySelector('pre'), stick = !old || atEnd(old), top = old?.scrollTop;
   el.replaceChildren(
@@ -342,6 +402,7 @@ function paintLive(name, el, data, logs, toggle) {
     data.containers?.length ? h('div', { cls: 'list' }, data.containers.map(c => h('div', { cls: 'row cont' },
       h('strong', {}, c.name), containerStatus(c), h('span', { cls: 'mono muted info' }, c.image))))
       : h('p', { cls: 'muted' }, 'No hay contenedores de este proyecto en el NAS.'),
+    ...updatesSection(data.updates, notes),
     h('h2', {}, 'Despliegues'),
     data.deployments.length ? h('div', { cls: 'list' }, data.deployments.map(d => h('div', { cls: 'row deploy' },
       h('span', { cls: 'muted' }, '#' + d.id), statusOf(d),
