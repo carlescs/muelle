@@ -1,4 +1,4 @@
-// Package auth gestiona los usuarios, sus contraseñas y sus sesiones.
+// Package auth gestiona los usuarios, sus contraseñas, sus llaves de acceso y sus sesiones.
 package auth
 
 import (
@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -68,17 +69,18 @@ type failure struct {
 	at         time.Time
 }
 
-// Service gestiona usuarios, contraseñas y sesiones.
+// Service gestiona usuarios, contraseñas, llaves de acceso y sesiones.
 type Service struct {
-	db       *pgxpool.Pool
-	mu       sync.Mutex
-	failures []failure
+	db         *pgxpool.Pool
+	mu         sync.Mutex
+	failures   []failure
+	ceremonies []webauthn.SessionData // retos de llaves de acceso sin responder, por antigüedad
 	// setupPassword protege el asistente; vacía si ya hay usuarios al arrancar
 	setupPassword string
 	hashing       sync.Mutex // argon2 usa 19 MB: de uno en uno para no ahogar el NAS
 }
 
-// New usa las tablas users y sessions de db, que crea el paquete store.
+// New usa las tablas users, sessions y passkeys de db, que crea el paquete store.
 func New(db *pgxpool.Pool) *Service { return &Service{db: db} }
 
 // RandomHex devuelve n bytes aleatorios en hexadecimal.
@@ -203,7 +205,8 @@ func (u *Service) Setup(ctx context.Context, ip, initial, username, password str
 	return u.Login(ctx, ip, username, password)
 }
 
-// Reset es la salida de emergencia desde la línea de comandos.
+// Reset es la salida de emergencia desde la línea de comandos. También retira las llaves de
+// acceso: quien se hubiera colado podría haber registrado la suya.
 func (u *Service) Reset(ctx context.Context, username string) (string, error) {
 	password := RandomHex(12)
 	return password, pgx.BeginFunc(ctx, u.db, func(tx pgx.Tx) error {
@@ -215,9 +218,17 @@ func (u *Service) Reset(ctx context.Context, username string) (string, error) {
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, id)
-		return err
+		return expel(ctx, tx, id)
 	})
+}
+
+// expel cierra las sesiones de un usuario y retira sus llaves de acceso.
+func expel(ctx context.Context, tx pgx.Tx, id int64) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, id); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `DELETE FROM passkeys WHERE user_id = $1`, id)
+	return err
 }
 
 // ---- Sesiones ----
@@ -323,8 +334,16 @@ func (u *Service) Login(ctx context.Context, ip, username, password string) (str
 		return "", errCredentials
 	}
 	u.forget(ip, name)
+	return u.open(ctx, id, func(pgx.Tx) error { return nil })
+}
+
+// open abre una sesión del usuario y devuelve su token. also se ejecuta en la misma transacción.
+func (u *Service) open(ctx context.Context, id int64, also func(pgx.Tx) error) (string, error) {
 	token := RandomHex(32)
 	return token, pgx.BeginFunc(ctx, u.db, func(tx pgx.Tx) error {
+		if err := also(tx); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE expires_at < now()`); err != nil {
 			return err
 		}
@@ -342,23 +361,31 @@ func (u *Service) Logout(ctx context.Context, token string) error {
 	return err
 }
 
-// ChangePassword cambia la contraseña de x y cierra sus sesiones, salvo la de keepToken.
-func (u *Service) ChangePassword(ctx context.Context, ip string, x *User, current, password, keepToken string) error {
-	if err := checkPassword(password); err != nil {
-		return err
-	}
-	if len(current) > 256 || !u.attempt(ip, x.Username) {
+// confirm comprueba la contraseña de quien ya tiene sesión.
+func (u *Service) confirm(ctx context.Context, ip string, x *User, password string) error {
+	if len(password) > 256 || !u.attempt(ip, x.Username) {
 		return errTooMany
 	}
 	var hash string
 	if err := u.db.QueryRow(ctx, `SELECT password_hash FROM users WHERE id = $1`, x.ID).Scan(&hash); err != nil {
 		return err
 	}
-	if !u.verify(current, hash) {
+	if !u.verify(password, hash) {
 		return model.Invalid("La contraseña actual no es correcta")
 	}
 	u.forget(ip, x.Username)
-	hash = u.hash(password)
+	return nil
+}
+
+// ChangePassword cambia la contraseña de x y cierra sus sesiones, salvo la de keepToken.
+func (u *Service) ChangePassword(ctx context.Context, ip string, x *User, current, password, keepToken string) error {
+	if err := checkPassword(password); err != nil {
+		return err
+	}
+	if err := u.confirm(ctx, ip, x, current); err != nil {
+		return err
+	}
+	hash := u.hash(password)
 	return pgx.BeginFunc(ctx, u.db, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2 WHERE id = $1`, x.ID, hash); err != nil {
 			return err
@@ -398,6 +425,7 @@ func (u *Service) Add(ctx context.Context, username, password string, role Role)
 }
 
 // Edit cambia el rol y el estado de un usuario y, si password no está vacía, su contraseña.
+// Con contraseña nueva pierde también las llaves de acceso, para que nadie siga entrando con ellas.
 func (u *Service) Edit(ctx context.Context, id int64, role Role, disabled bool, password string) error {
 	if !role.Valid() {
 		return model.Invalid("Rol no válido")
@@ -410,7 +438,11 @@ func (u *Service) Edit(ctx context.Context, id int64, role Role, disabled bool, 
 		hash = u.hash(password)
 	}
 	return u.change(ctx, func(tx pgx.Tx) (pgconn.CommandTag, error) {
-		if hash != "" || disabled {
+		if hash != "" {
+			if err := expel(ctx, tx, id); err != nil {
+				return pgconn.CommandTag{}, err
+			}
+		} else if disabled {
 			if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, id); err != nil {
 				return pgconn.CommandTag{}, err
 			}

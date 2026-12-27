@@ -24,7 +24,7 @@ async function call(method, path, body) {
     method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({ error: 'Respuesta no válida del servidor' }));
-  if (res.status === 401 && path !== '/login') { void showLogin(); throw new Error('Inicia sesión'); }
+  if (res.status === 401 && !path.startsWith('/login')) { void showLogin(); throw new Error('Inicia sesión'); }
   if (!res.ok) throw new Error(data.error);
   return data;
 }
@@ -141,6 +141,28 @@ document.addEventListener('visibilitychange', () => {
 // Sin HTTPS el navegador descarta la cookie de sesión y se volvería aquí sin explicación.
 const needsHTTPS = () => !isSecureContext && h('div', { cls: 'notice bad' }, 'Abre Muelle con https://. Sin cifrar, el navegador no guarda la sesión y no podrás entrar.');
 
+// ---- Llaves de acceso (passkeys) ----
+// Solo existen con HTTPS y en navegadores que convierten sus datos a JSON.
+const hasPasskeys = () => isSecureContext && !!window.PublicKeyCredential?.parseRequestOptionsFromJSON && !!PublicKeyCredential.prototype.toJSON;
+
+// passkey espera al diálogo del navegador y traduce sus errores, que vienen en inglés.
+async function passkey(ask) {
+  try { return (await ask()).toJSON(); } catch (e) {
+    if (e.name === 'InvalidStateError') throw new Error('Este dispositivo ya tiene una llave de acceso para tu usuario');
+    if (e.name === 'NotAllowedError' || e.name === 'AbortError') throw new Error('No se ha usado ninguna llave de acceso: se ha cancelado o se ha agotado el tiempo');
+    if (e.name === 'SecurityError') throw new Error('Las llaves de acceso necesitan que abras Muelle con un nombre de dominio, no con una dirección IP');
+    console.error(e);
+    throw new Error('El navegador no ha podido usar la llave de acceso');
+  }
+}
+
+async function passkeyLogin() {
+  const options = await call('POST', '/login/passkey/options');
+  const credential = await passkey(() => navigator.credentials.get({ publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(options) }));
+  await call('POST', '/login/passkey', { credential });
+  await route();
+}
+
 async function showLogin() {
   closeDialogs(); watch(null); disconnect(); const v = ++view; me = null; menuPage = null; bar.hidden = true;
   const { needed } = await call('GET', '/setup/status').catch(() => ({}));
@@ -150,7 +172,9 @@ async function showLogin() {
   const pw = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true });
   show(h('div', { cls: 'login' }, h('h1', {}, 'Muelle'), needsHTTPS(),
     h('form', { onsubmit: act(async () => { await call('POST', '/login', { username: user.value, password: pw.value }); await route(); }) },
-      h('label', {}, 'Usuario', user), h('label', {}, 'Contraseña', pw), h('button', { cls: 'primary' }, 'Entrar'))));
+      h('label', {}, 'Usuario', user), h('label', {}, 'Contraseña', pw),
+      h('div', { cls: 'actions' }, h('button', { cls: 'primary' }, 'Entrar'),
+        hasPasskeys() && h('button', { type: 'button', onclick: act(passkeyLogin) }, 'Usar una llave de acceso')))));
   user.focus();
 }
 
@@ -481,16 +505,41 @@ function addUser() {
 function passwordFor(u) {
   const pw = h('input', { type: 'password', required: true, minlength: '12', autocomplete: 'new-password' });
   formDialog('Cambiar contraseña', 'Cambiar', async () => {
-    await call('PUT', '/users/' + u.id, { role: u.role, disabled: u.disabled, password: pw.value }); toast('Contraseña cambiada. Se han cerrado sus sesiones.');
-  }, h('label', {}, `Nueva contraseña para ${u.username}`, h('small', {}, 'Al menos 12 caracteres.'), pw));
+    await call('PUT', '/users/' + u.id, { role: u.role, disabled: u.disabled, password: pw.value }); toast('Contraseña cambiada. Se han cerrado sus sesiones y retirado sus llaves de acceso.');
+  }, h('label', {}, `Nueva contraseña para ${u.username}`, h('small', {}, 'Al menos 12 caracteres. Se cerrarán sus sesiones y tendrá que volver a crear sus llaves de acceso.'), pw));
 }
 
-async function accountView() {
+function addPasskey() {
+  const name = h('input', { required: true, maxlength: '64', autocomplete: 'off', placeholder: 'Móvil, portátil…' });
+  const pw = h('input', { type: 'password', required: true, autocomplete: 'current-password' });
+  formDialog('Añadir llave de acceso', 'Continuar', async () => {
+    const options = await call('POST', '/me/passkeys/options', { current: pw.value });
+    const credential = await passkey(() => navigator.credentials.create({ publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(options) }));
+    await call('POST', '/me/passkeys', { name: name.value, credential }); toast('Llave de acceso añadida'); await route();
+  },
+    h('label', {}, 'Nombre', h('small', {}, 'Para reconocerla en esta lista.'), name),
+    h('label', {}, 'Contraseña actual', pw));
+}
+
+const passkeyRow = k => h('div', { cls: 'row grid-cols-[minmax(0,1fr)_auto]' },
+  h('div', { cls: 'min-w-0 wrap-anywhere' }, h('strong', {}, k.name),
+    h('small', {}, `Añadida ${ago(k.createdAt)} · ` + (k.lastUsed ? 'usada ' + ago(k.lastUsed) : 'sin usar'))),
+  h('button', { cls: 'danger', 'aria-label': 'Eliminar ' + k.name, onclick: act(async () => {
+    if (confirm(`¿Eliminar la llave de acceso «${k.name}»? Dejará de servir para entrar.`)) { await call('DELETE', '/me/passkeys/' + k.id); await route(); }
+  }) }, 'Eliminar'));
+
+async function accountView(v) {
+  const keys = await call('GET', '/me/passkeys');
+  if (v !== view) return;
   const cur = h('input', { type: 'password', required: true, autocomplete: 'current-password' });
   const pw = h('input', { type: 'password', required: true, minlength: '12', autocomplete: 'new-password' });
   const user = h('input', { value: me.username, autocomplete: 'username', hidden: true });
   show(h('div', { cls: 'head' }, h('div', {}, h('h1', {}, me.username), h('span', { cls: 'muted' }, ROLES[me.role])),
       h('button', { cls: 'ml-auto md:hidden', onclick: act(logout) }, 'Salir')),
+    h('h2', {}, 'Llaves de acceso'),
+    h('p', { cls: 'muted' }, 'Una llave de acceso (passkey) te deja entrar con la huella, la cara o el PIN de tu dispositivo, sin escribir la contraseña.'),
+    keys.length > 0 && h('div', { cls: 'list mb-3' }, keys.map(passkeyRow)),
+    hasPasskeys() ? h('button', { onclick: addPasskey }, 'Añadir llave de acceso') : h('p', { cls: 'help' }, 'Este navegador no permite añadirlas.'),
     h('h2', {}, 'Cambiar contraseña'),
     h('form', { onsubmit: act(async ev => {
       const f = ev.target; await call('PUT', '/me/password', { current: cur.value, new: pw.value }); f.reset(); toast('Contraseña cambiada. Se han cerrado tus otras sesiones.');

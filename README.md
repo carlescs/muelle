@@ -53,11 +53,19 @@ sudo docker logs muelle
 | Operador | Además, desplegar, volver atrás, simular y leer los registros de despliegue y los logs de los contenedores |
 | Administrador | Además, gestionar stacks, variables, secretos, repositorios y usuarios |
 
-Cada uno cambia su contraseña en su cuenta. Si pierdes la de un administrador, esto genera una nueva (cambia `admin` por su nombre de usuario):
+Cada uno cambia su contraseña en su cuenta. Si pierdes la de un administrador, esto genera una nueva y retira sus llaves de acceso (cambia `admin` por su nombre de usuario):
 
 ```bash
 sudo docker exec muelle muelle reset-password admin
 ```
+
+### Llaves de acceso
+
+En su cuenta, cada usuario puede añadir llaves de acceso (*passkeys*) para entrar con la huella, la cara o el PIN del dispositivo, o con una llave de seguridad, en vez de la contraseña. La contraseña sigue sirviendo.
+
+- Hacen falta [HTTPS](#https) y un nombre de dominio: no funcionan con una dirección IP.
+- Cada llave solo vale en el dominio donde se creó. Si cambias el de Muelle, entra con la contraseña y créalas de nuevo.
+- Si un administrador cambia la contraseña de otro usuario, también se eliminan las llaves de este. Si la cambias tú en tu cuenta, las tuyas se conservan.
 
 ## Base de datos
 
@@ -192,7 +200,7 @@ internal/
   model/           tipos y reglas sin dependencias externas
   events/          avisos de cambios para la interfaz
   store/           PostgreSQL y migraciones (migrations/*.sql)
-  auth/            usuarios, contraseñas y sesiones
+  auth/            usuarios, contraseñas, llaves de acceso y sesiones
   git/, docker/    clientes de los programas git y docker
   command/         entorno con el que se ejecutan
   deploy/          cola, despliegue, vuelta atrás y vigilancia de Git
