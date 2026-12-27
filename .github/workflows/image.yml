@@ -51,22 +51,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          go-version-file: go.mod
-      - run: test -z "$(gofmt -l .)"
+          global-json-file: global.json
+      - run: dotnet format Muelle.slnx --verify-no-changes
       - name: El CSS publicado corresponde a web/style.css
         working-directory: web
-        run: npm ci --ignore-scripts && npm run build && git diff --exit-code -- ../internal/server/static/style.css
-      - run: go vet ./...
-      # Incluye despliegues con Docker real. -coverpkg cuenta también el código que ejercitan las
-      # pruebas de otros paquetes.
-      - run: go test -race -timeout 5m -coverpkg=./... -coverprofile=coverage.out ./...
-      # Lydius no lee el formato de Go. testkit solo son utilidades de las pruebas.
-      - name: Cobertura en formato Cobertura
-        run: |
-          go tool cover -func=coverage.out | tail -n 1
-          go run github.com/boumenot/gocover-cobertura@v1.6.0 -ignore-dirs 'internal/testkit$' < coverage.out > coverage.cobertura.xml
+        run: npm ci --ignore-scripts && npm run build && git diff --exit-code -- ../src/Muelle.Server/static/style.css
+      # Incluye despliegues con Docker real. Los avisos de compilación, también los de AOT, son errores.
+      - run: >-
+          dotnet test --solution Muelle.slnx --results-directory .
+          --coverage --coverage-settings tests/cobertura.xml --coverage-output-format cobertura --coverage-output coverage.cobertura.xml
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage
@@ -128,20 +123,92 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: lydius scan --path . --coverage coverage.cobertura.xml
 
-  image:
-    needs: [version, test]
-    runs-on: ubuntu-latest
+  # AOT compila para la arquitectura del equipo: cada imagen se construye y se prueba en uno de la suya.
+  build:
+    name: Imagen ${{ matrix.arch }}
+    needs: test
+    strategy:
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-latest}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     permissions:
       contents: read
       packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/muelle
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Construye
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: muelle-prueba
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
+      - name: Prueba la imagen
+        run: >-
+          MUELLE_TEST_BINARY=$PWD/tests/imagen.sh
+          dotnet test --solution Muelle.slnx --filter-method Muelle.Tests.AppTests.Serves
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Sin tag: se lo pone el job siguiente cuando están las dos. Sale entera de la caché.
+      - name: Sube
+        id: push
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+      - name: Guarda el digest
+        if: github.event_name != 'pull_request'
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: mkdir digests && touch "digests/${DIGEST#sha256:}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name != 'pull_request'
+        with:
+          name: digest-${{ matrix.arch }}
+          path: digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # Publica las dos arquitecturas juntas con sus tags.
+  image:
+    name: Publica la imagen
+    needs: [version, build]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/muelle
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digest-*
+          path: digests
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -149,23 +216,20 @@ jobs:
       - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         id: meta
         with:
-          images: ghcr.io/${{ github.repository_owner }}/muelle
+          images: ${{ env.IMAGE }}
           flavor: latest=false
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=sha
             type=semver,pattern={{version}},value=${{ needs.version.outputs.tag }},enable=${{ needs.version.outputs.tag != '' }}
             type=semver,pattern={{major}}.{{minor}},value=${{ needs.version.outputs.tag }},enable=${{ needs.version.outputs.tag != '' }}
-      # Go compila de forma cruzada y la imagen final no ejecuta nada: no hace falta QEMU.
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: ${{ github.event_name != 'pull_request' }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - name: Une las arquitecturas
+        working-directory: digests
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          mapfile -t tags <<< "$TAGS"
+          docker buildx imagetools create "${tags[@]/#/--tag=}" $(printf "$IMAGE@sha256:%s " *)
 
   # Solo cuando la imagen ya está publicada. Crea también el tag, en el commit de la imagen.
   release:

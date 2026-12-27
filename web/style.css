@@ -1,7 +1,7 @@
-/* Fuente de internal/server/static/style.css. Tras cambiar esto, o las clases de index.html
+/* Fuente de src/Muelle.Server/static/style.css. Tras cambiar esto, o las clases de index.html
    y app.js, ejecuta `npm run build` en web/ y sube también el resultado. */
 @import "tailwindcss" source(none);
-@source "../internal/server/static/*.{html,js}";
+@source "../src/Muelle.Server/static/*.{html,js}";
 
 @theme static {
   --color-*: initial;

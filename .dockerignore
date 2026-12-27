@@ -1,5 +1,6 @@
-.git
-README.md
-compose.yaml
-.env
-web
+*
+!global.json
+!Directory.*.props
+!src
+**/bin
+**/obj

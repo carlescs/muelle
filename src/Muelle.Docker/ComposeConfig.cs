@@ -1,0 +1,124 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Muelle.Common;
+
+namespace Muelle.Docker;
+
+/// <summary>La parte que interesa del compose ya resuelto.</summary>
+public sealed class ComposeConfig
+{
+    /// <summary>
+    /// La etiqueta con la que un servicio pide que se le sustituya sin corte. Hay que pedirlo: durante
+    /// unos segundos hay dos copias, y una base de datos no lo soporta.
+    /// </summary>
+    internal const string RollingLabel = "muelle.rolling";
+
+    public Dictionary<string, Service> Services { get; set => field = value ?? []; } = [];
+    public Dictionary<string, FileSource> Configs { get; set => field = value ?? []; } = [];
+    public Dictionary<string, FileSource> Secrets { get; set => field = value ?? []; } = [];
+
+    public sealed class Service
+    {
+        public JsonElement? Build { get; set; }
+        public JsonElement? Provider { get; set; }
+        public List<Volume> Volumes { get; set => field = value ?? []; } = [];
+        public List<Reference> Configs { get; set => field = value ?? []; } = [];
+        public List<Reference> Secrets { get; set => field = value ?? []; } = [];
+        public Dictionary<string, string> Labels { get; set => field = value ?? []; } = [];
+        [JsonPropertyName("depends_on")]
+        public Dictionary<string, JsonElement> DependsOn { get; set => field = value ?? []; } = [];
+        [JsonPropertyName("container_name")]
+        public string? ContainerName { get; set; }
+        public List<Port> Ports { get; set => field = value ?? []; } = [];
+        public int? Scale { get; set; }
+        public DeployInfo? Deploy { get; set; }
+    }
+
+    public sealed record Volume(string? Type, string? Source);
+    public sealed record Reference(string? Source);
+    public sealed record FileSource(string? File);
+    public sealed record Port(string? Published);
+    public sealed record DeployInfo(int? Replicas);
+
+    /// <summary>Algún servicio se construye desde el repositorio.</summary>
+    [JsonIgnore]
+    public bool Builds => Services.Values.Any(s => s.Build != null);
+
+    /// <summary>Las rutas del host que cada servicio monta desde ficheros.</summary>
+    public Dictionary<string, List<string>> Mounted()
+    {
+        var mounted = new Dictionary<string, List<string>>();
+        foreach (var (name, s) in Services)
+        {
+            List<string> paths =
+            [
+                .. s.Volumes.Where(v => v.Type == "bind").Select(v => v.Source ?? ""),
+                .. s.Configs.Select(x => Configs.GetValueOrDefault(x.Source ?? "")?.File ?? ""),
+                .. s.Secrets.Select(x => Secrets.GetValueOrDefault(x.Source ?? "")?.File ?? ""),
+            ];
+            if (paths.Count > 0) mounted[name] = paths;
+        }
+        return mounted;
+    }
+
+    /// <summary>Los servicios que piden sustitución sin corte, con las dependencias primero.</summary>
+    public List<string> Rolling()
+    {
+        var rolling = new List<string>();
+        var seen = new HashSet<string>();
+        foreach (var name in Services.Keys.Order(StringComparer.Ordinal)) Visit(name);
+        return rolling;
+
+        void Visit(string name)
+        {
+            if (!seen.Add(name) || !Services.TryGetValue(name, out var s)) return;
+            foreach (var d in s.DependsOn.Keys.Order(StringComparer.Ordinal)) Visit(d);
+            if (s.Labels.GetValueOrDefault(RollingLabel) == "true") rolling.Add(name);
+        }
+    }
+
+    /// <summary>Las dependencias de un servicio, también las indirectas.</summary>
+    public List<string> Dependencies(string service)
+    {
+        var seen = new SortedSet<string>(StringComparer.Ordinal);
+        Visit(service);
+        return [.. seen];
+
+        void Visit(string name)
+        {
+            foreach (var d in Services[name].DependsOn.Keys)
+            {
+                if (Services.ContainsKey(d) && seen.Add(d)) Visit(d);
+            }
+        }
+    }
+
+    /// <summary>El número de contenedores que pide el compose para un servicio.</summary>
+    public int Replicas(string service) => Services[service] is var s ? s.Scale ?? s.Deploy?.Replicas ?? 1 : 1;
+
+    /// <summary>Rechaza lo que Muelle no admite.</summary>
+    internal void Check()
+    {
+        foreach (var (name, s) in Services)
+        {
+            // Compose ejecutaría ese programa dentro de Muelle, incluso al simular.
+            if (s.Provider != null) throw new Failure($"el servicio {name} usa «provider», que Muelle no admite");
+        }
+        foreach (var (name, s) in Services.OrderBy(x => x.Key, StringComparer.Ordinal)) CheckRolling(name, s);
+    }
+
+    /// <summary>Rechaza lo que impide tener dos contenedores del mismo servicio a la vez.</summary>
+    private static void CheckRolling(string name, Service s)
+    {
+        switch (s.Labels.GetValueOrDefault(RollingLabel, ""))
+        {
+            case "" or "false": return;
+            case "true": break;
+            case var v: throw new Failure($"el servicio {name} tiene {RollingLabel}=\"{v}\"; solo vale true o false");
+        }
+        if (!string.IsNullOrEmpty(s.ContainerName))
+            throw new Failure($"el servicio {name} usa {RollingLabel} y «container_name»: no puede haber dos contenedores con el mismo nombre");
+        if (s.Ports.Find(p => p.Published is not (null or "" or "0") && !p.Published.Contains('-')) is { } port)
+            throw new Failure($"el servicio {name} usa {RollingLabel} y publica el puerto fijo {port.Published}: dos contenedores no pueden compartirlo. Usa un proxy");
+    }
+}

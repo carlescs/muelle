@@ -227,37 +227,46 @@ La primera es la 1.0.0. En los pull requests, CI falla si algún commit no sigue
 ## Estructura
 
 ```
-cmd/muelle/        arranque, configuración y órdenes de consola
-internal/
-  model/           tipos y reglas sin dependencias externas
-  events/          avisos de cambios para la interfaz
-  store/           PostgreSQL y migraciones (migrations/*.sql)
-  auth/            usuarios, contraseñas, llaves de acceso y sesiones
-  git/, docker/    clientes de los programas git y docker
-  registry/        consultas a los registros de imágenes
-  updates/         imágenes nuevas y notas de versión
-  command/         entorno con el que se ejecutan
-  deploy/          cola, despliegue, vuelta atrás y vigilancia de Git
-  server/          rutas HTTP, webhooks e interfaz (static/)
-  testkit/         utilidades comunes de las pruebas
+src/
+  Muelle/          arranque, configuración y órdenes de consola
+  Muelle.Common/   registro, duraciones y ayudas para JSON
+  Muelle.Model/    tipos y reglas sin dependencias externas
+  Muelle.Events/   avisos de cambios para la interfaz
+  Muelle.Database/ conexión con PostgreSQL
+  Muelle.Store/    estado guardado y migraciones (migrations/*.sql)
+  Muelle.Auth/     usuarios, contraseñas, llaves de acceso y sesiones
+  Muelle.Git/, Muelle.Docker/  clientes de los programas git y docker
+  Muelle.Command/  entorno con el que se ejecutan
+  Muelle.Registry/ consultas a los registros de imágenes
+  Muelle.Updates/  imágenes nuevas y notas de versión
+  Muelle.Deploy/   cola, despliegue, vuelta atrás y vigilancia de Git
+  Muelle.Server/   rutas HTTP, webhooks e interfaz (static/)
+tests/             pruebas y sus utilidades comunes (Testkit/)
 web/               fuente de los estilos (Tailwind)
 ```
 
-Las dependencias van en un solo sentido: `server` → `deploy` → `store`, `git`, `docker` → `model`, y `server` → `updates` → `store`, `docker`, `registry`; `events` no depende de ninguno. Para cambiar la base de datos, añade otro fichero `.sql`; no edites los ya publicados.
+Las dependencias van en un solo sentido: `Server` → `Deploy` → `Store`, `Git`, `Docker` → `Model`, y `Server` → `Updates` → `Store`, `Docker`, `Registry`; `Events` no depende de ninguno. Para cambiar la base de datos, añade otro fichero `.sql`; no edites los ya publicados.
 
 ## Desarrollo
 
-Para construir la imagen en local: `docker build -t ghcr.io/carlescs/muelle:latest .`
+Muelle está escrito en C# con .NET 11 y se compila con AOT: la imagen lleva un programa nativo, sin el entorno de .NET. Para construirla en local, para la arquitectura de tu equipo: `docker build -t ghcr.io/carlescs/muelle:latest .`
 
 ```bash
-go test ./...
+dotnet test --solution Muelle.slnx
 ```
 
-Las pruebas necesitan Docker: arrancan un PostgreSQL temporal. Para usar otro, define `MUELLE_TEST_DATABASE_URL`. Con `-short` se omiten los despliegues reales.
+Las pruebas necesitan Docker: arrancan un PostgreSQL temporal. Para usar otro, define `MUELLE_TEST_DATABASE_URL`. Con `--filter-not-trait Category=Docker` se omiten los despliegues reales.
+
+Esas pruebas no usan el programa compilado con AOT. Para comprobarlo, arranca con él la prueba que recorre Muelle entero (también acepta `tests/imagen.sh`, que usa la imagen `muelle-prueba`):
+
+```bash
+dotnet publish src/Muelle -c Release -o /tmp/muelle
+MUELLE_TEST_BINARY=/tmp/muelle/muelle dotnet test --solution Muelle.slnx --filter-method Muelle.Tests.AppTests.Serves
+```
 
 En `main` y en los pull requests, CI analiza el código con [Lydius](https://github.com/carlescs/lydius) y le envía la cobertura de las pruebas. Necesita el token de CI del proyecto en el secreto `LYDIUS_TOKEN` del repositorio; sin él, se salta el análisis. En un pull request, no superar el control de calidad hace fallar el job; en `main` no impide publicar la imagen.
 
-Los estilos usan Tailwind. El CSS generado, `internal/server/static/style.css`, está en el repositorio, así que para compilar Muelle basta con Go. Si cambias `web/style.css` o las clases de `index.html` y `app.js`, regenéralo y súbelo también (CI lo comprueba):
+Los estilos usan Tailwind. El CSS generado, `src/Muelle.Server/static/style.css`, está en el repositorio, así que para compilar Muelle basta con el SDK de .NET (con AOT, además clang). Si cambias `web/style.css` o las clases de `index.html` y `app.js`, regenéralo y súbelo también (CI lo comprueba):
 
 ```bash
 cd web && npm ci --ignore-scripts && npm run build
