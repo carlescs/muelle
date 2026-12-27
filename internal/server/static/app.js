@@ -560,8 +560,11 @@ async function accountView() {
 
 // ---- Rutas ----
 const VIEWS = { repos: reposView, users: usersView, account: accountView, setup: setupView };
+// El nombre sale de la dirección y acaba en la ruta de la API: con «..» un enlace preparado
+// dirigiría las peticiones a otra parte. Es la misma regla que aplica el servidor.
+const STACK_NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 function viewFor(page, arg) {
-  if (page === 'stack' && arg) return stackView;
+  if (page === 'stack' && STACK_NAME.test(arg)) return stackView;
   return Object.hasOwn(VIEWS, page) ? VIEWS[page] : stacksView;
 }
 
