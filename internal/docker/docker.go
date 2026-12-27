@@ -51,7 +51,9 @@ type Container struct {
 	ExitCode int    `json:"exitCode"`
 	Restarts int    `json:"restarts"`
 	Started  string `json:"started"`
-	imageID  string
+	ImageID  string `json:"-"`
+	// Labels son las del compose y las de la imagen, juntas.
+	Labels map[string]string `json:"-"`
 }
 
 // Containers devuelve los contenedores de un proyecto de Compose.
@@ -91,7 +93,7 @@ func (d *Client) Containers(ctx context.Context, project string) ([]Container, e
 	for _, r := range raw {
 		c := Container{ID: r.ID, Name: strings.TrimPrefix(r.Name, "/"), Service: r.Config.Labels["com.docker.compose.service"],
 			Image: r.Config.Image, State: r.State.Status, ExitCode: r.State.ExitCode, Restarts: r.RestartCount,
-			Started: r.State.StartedAt, imageID: r.Image}
+			Started: r.State.StartedAt, ImageID: r.Image, Labels: r.Config.Labels}
 		if r.State.Health != nil {
 			c.Health = r.State.Health.Status
 		}
@@ -187,7 +189,7 @@ func (d *Client) Pinned(ctx context.Context, project string, cfg Config, id int)
 			continue
 		}
 		if cfg.Services[c.Service].Build == nil {
-			b, err := d.output(ctx, "image", "inspect", "--format", "{{json .RepoDigests}}", c.imageID)
+			b, err := d.output(ctx, "image", "inspect", "--format", "{{json .RepoDigests}}", c.ImageID)
 			if err != nil {
 				return nil, err
 			}
@@ -201,13 +203,41 @@ func (d *Client) Pinned(ctx context.Context, project string, cfg Config, id int)
 		}
 		if out[c.Service] == "" {
 			ref := fmt.Sprintf("%s%s/%s:%d", localPrefix, project, strings.ToLower(c.Service), id)
-			if _, err := d.output(ctx, "tag", c.imageID, ref); err != nil {
+			if _, err := d.output(ctx, "tag", c.ImageID, ref); err != nil {
 				return nil, err
 			}
 			out[c.Service] = ref
 		}
 	}
 	return out, nil
+}
+
+// Image es una imagen descargada o construida en el NAS.
+type Image struct {
+	RepoDigests               []string
+	Os, Architecture, Variant string
+	Config                    struct{ Labels map[string]string }
+}
+
+// Built indica si la construyó Compose, en vez de venir de un registro.
+func (i Image) Built() bool {
+	return len(i.RepoDigests) == 0 || i.Config.Labels["com.docker.compose.project"] != ""
+}
+
+// Image describe la imagen con ese ID.
+func (d *Client) Image(ctx context.Context, id string) (Image, error) {
+	out, err := d.output(ctx, "image", "inspect", id)
+	if err != nil {
+		return Image{}, err
+	}
+	var list []Image
+	if err := json.Unmarshal(out, &list); err != nil {
+		return Image{}, err
+	}
+	if len(list) == 0 {
+		return Image{}, fmt.Errorf("docker no describe la imagen %s", id)
+	}
+	return list[0], nil
 }
 
 // CleanLocal borra las etiquetas propias de este stack que ya no usa ningún despliegue.

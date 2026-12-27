@@ -16,6 +16,7 @@ import (
 	"github.com/carlescs/muelle/internal/server"
 	"github.com/carlescs/muelle/internal/store"
 	"github.com/carlescs/muelle/internal/testkit"
+	"github.com/carlescs/muelle/internal/updates"
 )
 
 func login(t *testing.T, h http.Handler, user, pw string) map[string]string {
@@ -193,7 +194,7 @@ func TestSetup(t *testing.T) {
 	st, err := store.Open(ctx, t.TempDir(), db)
 	testkit.Must(t, err)
 	users := auth.New(db)
-	h := server.New(&deploy.Engine{Store: st}, users).UI(ctx)
+	h := server.New(&deploy.Engine{Store: st}, users, updates.New(st, nil, "")).UI(ctx)
 	body := func(initial, name, pw string) string {
 		return fmt.Sprintf(`{"initial":%q,"username":%q,"password":%q}`, initial, name, pw)
 	}
@@ -244,7 +245,7 @@ func TestSetupLimit(t *testing.T) {
 	testkit.Must(t, err)
 	users := auth.New(db)
 	testkit.Must(t, users.PrepareSetup(ctx, testkit.SetupPassword))
-	h := server.New(&deploy.Engine{Store: st}, users).UI(ctx)
+	h := server.New(&deploy.Engine{Store: st}, users, updates.New(st, nil, "")).UI(ctx)
 	for range 10 {
 		expect(t, h, nil, "POST", "/api/setup", `{"initial":"no"}`, 400)
 	}
