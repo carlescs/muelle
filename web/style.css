@@ -96,8 +96,16 @@ input[type=checkbox] { width: 18px; height: 18px; margin: 2px 0 0; accent-color:
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .scan { display: grid; grid-template-columns: 18px minmax(0, 1fr) minmax(0, 1fr); gap: 4px 14px; align-items: center; padding: 8px 0; border-top: 1px solid var(--color-line); }
 .scan input:not([type=checkbox]) { margin: 0; }
-.login { max-width: 360px; margin: 14vh auto 0; }
-.login h1 { margin-bottom: 18px; }
+/* Centrada en el alto que dejan los márgenes de #app. Los campos van a 16px para que el iPhone no amplíe la página al enfocarlos. */
+.login { display: flex; flex-direction: column; justify-content: center; max-width: 380px; min-height: calc(100dvh - 7rem); margin: 0 auto; }
+.login-head { display: grid; justify-items: center; gap: 12px; margin-bottom: 24px; }
+.login-head img { width: 56px; height: 56px; }
+.login form { padding: 24px; }
+.login input:not([type=checkbox]) { min-height: 44px; font-size: 16px; }
+.login button { width: 100%; min-height: 44px; }
+.login .primary { margin-top: 6px; }
+.or { display: flex; align-items: center; gap: 12px; margin: 14px 0; color: var(--color-muted); font-size: 13px; }
+.or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--color-line); }
 details { margin-top: 12px; } summary { cursor: pointer; font-weight: 600; }
 .empty { padding: 44px 24px; text-align: center; }
 .empty p { margin: 6px auto 18px; }

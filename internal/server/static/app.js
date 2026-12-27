@@ -185,11 +185,11 @@ async function showLogin() {
   if (needed) return setupUser();
   const user = h('input', { name: 'username', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', required: true });
   const pw = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true });
-  show(h('div', { cls: 'login' }, h('h1', {}, 'Muelle'), needsHTTPS(),
+  show(h('div', { cls: 'login' }, h('div', { cls: 'login-head' }, h('img', { src: 'icon.svg', alt: '' }), h('h1', {}, 'Muelle')), needsHTTPS(),
     h('form', { onsubmit: act(async () => { await call('POST', '/login', { username: user.value, password: pw.value }); await route(); }) },
       h('label', {}, 'Usuario', user), h('label', {}, 'Contraseña', pw),
-      h('div', { cls: 'actions' }, h('button', { cls: 'primary' }, 'Entrar'),
-        hasPasskeys() && h('button', { type: 'button', onclick: act(passkeyLogin) }, 'Usar una llave de acceso')))));
+      h('button', { cls: 'primary' }, 'Entrar'),
+      hasPasskeys() && [h('div', { cls: 'or' }, 'o'), h('button', { type: 'button', onclick: act(passkeyLogin) }, 'Usar una llave de acceso')])));
   user.focus();
 }
 
