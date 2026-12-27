@@ -19,6 +19,7 @@ cd web && npm ci --ignore-scripts && npm run build    # regenera internal/server
 - Las pruebas de `cmd/muelle`, `deploy`, `server` y `store` necesitan PostgreSQL, **también con `-short`**. Sin `MUELLE_TEST_DATABASE_URL`, `testkit` arranca uno con Docker; cada prueba usa su propio esquema.
 - Los despliegues reales (`internal/deploy/docker_test.go`) se omiten sin avisar si no hay Docker o con `-short`: que `go test` pase sin Docker no los cubre. CI sí los ejecuta.
 - `style.css` de `static/` es generado, pero va en el repositorio. Regenéralo y súbelo si cambias `web/style.css` o las clases de `index.html` o `app.js`; CI falla si no coincide.
+- Los commits siguen Conventional Commits y deciden la versión que se publica al llegar a `main` (`.github/version.sh`): `feat:` sube la menor, `fix:`, `perf:` y `revert:` el parche, y `!` o un pie `BREAKING CHANGE:` la mayor. CI rechaza en los pull requests los que no siguen el formato. No crees los tags a mano.
 - CI también ejecuta govulncheck y, en los pull requests, el control de calidad de Lydius.
 
 ## Arquitectura

@@ -211,7 +211,18 @@ Con `MUELLE_BIND=127.0.0.1` en `.env`, el puerto 8085 deja de estar abierto en l
 
 ## Versiones
 
-Cada push a `main` publica `ghcr.io/carlescs/muelle:latest` y `:sha-<commit>`, para amd64 y arm64, si pasan las pruebas. Un tag `v1.2.3` publica además `:1.2.3` y `:1.2`. Elige cuál usar con `MUELLE_VERSION` en `.env`.
+Cada push a `main` publica `ghcr.io/carlescs/muelle:latest` y `:sha-<commit>`, para amd64 y arm64, si pasan las pruebas. Elige cuál usar con `MUELLE_VERSION` en `.env`.
+
+Las versiones siguen el [versionado semántico](https://semver.org/lang/es/) y salen solas de los mensajes de los commits, que usan [Conventional Commits](https://www.conventionalcommits.org/es). Cuando llegan a `main` cambios que publicar, CI publica además `:1.2.3` y `:1.2` y crea el tag `v1.2.3` y la *release* de GitHub:
+
+| Commits desde la última versión | Versión |
+| --- | --- |
+| `feat!:`, `fix!:`… o un pie `BREAKING CHANGE:` | 1.2.3 → 2.0.0 |
+| `feat:` | 1.2.3 → 1.3.0 |
+| `fix:`, `perf:` o `revert:` | 1.2.3 → 1.2.4 |
+| Solo `docs:`, `test:`, `ci:`, `build:`, `chore:`, `refactor:` o `style:` | No hay versión nueva |
+
+La primera es la 1.0.0. En los pull requests, CI falla si algún commit no sigue el formato. Si fusionas con *squash*, el título del pull request también debe seguirlo.
 
 ## Estructura
 

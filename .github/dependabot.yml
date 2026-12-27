@@ -3,6 +3,8 @@ updates:
   - package-ecosystem: gomod
     directory: /
     schedule: {interval: weekly}
+    # Cambia lo que lleva la imagen: con «fix» se publica una versión.
+    commit-message: {prefix: fix, include: scope}
   # Tras actualizar Tailwind hay que regenerar el CSS (npm run build en web/).
   - package-ecosystem: npm
     directory: /web
@@ -15,6 +17,8 @@ updates:
   - package-ecosystem: docker
     directory: /
     schedule: {interval: weekly}
+    # Cambia lo que lleva la imagen: con «fix» se publica una versión.
+    commit-message: {prefix: fix, include: scope}
     ignore:
       # Una versión mayor puede dejar de hablar con el Docker del NAS: se sube a mano.
       - dependency-name: docker
