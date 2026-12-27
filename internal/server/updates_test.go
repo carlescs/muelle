@@ -60,11 +60,11 @@ esac`)
 	upd.GitHubAPI = reg.URL
 	h := server.New(f.Engine, f.Users, upd).UI(context.Background())
 	admin := login(t, h, "admin", testkit.Password)
-	const notes = "/api/stacks/a/updates/web/notes"
+	const notes = "/api/stacks/a/notes?service=web"
 	expect(t, h, nil, "POST", "/api/stacks/a/updates", "", 401)
 	expect(t, h, admin, "POST", "/api/stacks/nada/updates", "", 404)
 	expect(t, h, admin, "GET", notes, "", 404) // aún no se ha comprobado
-	expect(t, h, admin, "GET", "/api/stacks/nada/updates/web/notes", "", 404)
+	expect(t, h, admin, "GET", "/api/stacks/nada/notes?service=web", "", 404)
 
 	var res updates.Result
 	testkit.Must(t, json.Unmarshal([]byte(expect(t, h, admin, "POST", "/api/stacks/a/updates", "", 200)), &res))
@@ -92,7 +92,7 @@ esac`)
 	if githubCalls != 2 {
 		t.Errorf("%d consultas a GitHub: la respuesta correcta debe reutilizarse", githubCalls)
 	}
-	expect(t, h, admin, "GET", "/api/stacks/a/updates/gone/notes", "", 400) // no indica repositorio
+	expect(t, h, admin, "GET", "/api/stacks/a/notes?service=gone", "", 400) // no indica repositorio
 
 	// Al arrancar se comprueba solo, y los avisos de Docker sin cambio de imagen no repiten la consulta.
 	fake("sha256:nueva")

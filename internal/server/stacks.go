@@ -218,7 +218,7 @@ func (s *Server) releaseNotes(_ http.ResponseWriter, r *http.Request) (any, erro
 	if st.Stack(name) == nil {
 		return nil, model.ErrNotFound
 	}
-	return s.updates.Notes(r.Context(), name, r.PathValue("service"))
+	return s.updates.Notes(r.Context(), name, r.URL.Query().Get("service"))
 }
 
 func (s *Server) containerLogs(_ http.ResponseWriter, r *http.Request) (any, error) {

@@ -132,7 +132,7 @@ func (s *Server) UI(ctx context.Context) http.Handler {
 	handle("POST /api/stacks/{name}/deploy", auth.Operator, s.deploy)
 	handle("POST /api/stacks/{name}/preview", auth.Operator, s.preview)
 	handle("POST /api/stacks/{name}/updates", auth.Operator, s.checkUpdates)
-	handle("GET /api/stacks/{name}/updates/{service}/notes", auth.Viewer, s.releaseNotes)
+	handle("GET /api/stacks/{name}/notes", auth.Viewer, s.releaseNotes)
 	handle("GET /api/stacks/{name}/logs", auth.Operator, s.containerLogs)
 	handle("GET /api/deployments/{id}/log", auth.Operator, s.deploymentLog)
 
