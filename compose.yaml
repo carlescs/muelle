@@ -17,6 +17,10 @@ services:
       PGPASSWORD: ${MUELLE_DB_PASSWORD:?Define MUELLE_DB_PASSWORD en .env}
       MUELLE_DATA_DIR: ${VOLUME1_PATH:-/volume1}/docker/muelle/data
       MUELLE_POLL_INTERVAL: ${MUELLE_POLL_INTERVAL:-2m}
+      # Cada cuánto se buscan imágenes nuevas en los registros.
+      MUELLE_UPDATE_INTERVAL: ${MUELLE_UPDATE_INTERVAL:-6h}
+      # Opcional: para leer notas de versión de repositorios privados o consultar más a menudo.
+      MUELLE_GITHUB_TOKEN: ${MUELLE_GITHUB_TOKEN:-}
       # true cierra la interfaz a los demás contenedores, también a Traefik.
       MUELLE_BLOCK_CONTAINERS: ${MUELLE_BLOCK_CONTAINERS:-false}
       TZ: ${TZ:-Europe/Madrid}

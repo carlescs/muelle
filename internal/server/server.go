@@ -17,6 +17,7 @@ import (
 	"github.com/carlescs/muelle/internal/git"
 	"github.com/carlescs/muelle/internal/model"
 	"github.com/carlescs/muelle/internal/store"
+	"github.com/carlescs/muelle/internal/updates"
 )
 
 //go:embed static
@@ -30,10 +31,12 @@ type Server struct {
 	git    *git.Client
 	docker *docker.Client
 	users  *auth.Service
+
+	updates *updates.Checker
 }
 
-func New(e *deploy.Engine, users *auth.Service) *Server {
-	return &Server{engine: e, store: e.Store, git: e.Git, docker: e.Docker, users: users}
+func New(e *deploy.Engine, users *auth.Service, upd *updates.Checker) *Server {
+	return &Server{engine: e, store: e.Store, git: e.Git, docker: e.Docker, users: users, updates: upd}
 }
 
 var statusOf = map[model.Kind]int{
@@ -134,6 +137,8 @@ func (s *Server) UI(ctx context.Context) http.Handler {
 	handle("DELETE /api/stacks/{name}", auth.Admin, s.deleteStack)
 	handle("POST /api/stacks/{name}/deploy", auth.Operator, s.deploy)
 	handle("POST /api/stacks/{name}/preview", auth.Operator, s.preview)
+	handle("POST /api/stacks/{name}/updates", auth.Operator, s.checkUpdates)
+	handle("GET /api/stacks/{name}/notes", auth.Viewer, s.releaseNotes)
 	handle("GET /api/stacks/{name}/logs", auth.Operator, s.containerLogs)
 	handle("GET /api/deployments/{id}/log", auth.Operator, s.deploymentLog)
 

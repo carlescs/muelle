@@ -21,6 +21,7 @@ import (
 	"github.com/carlescs/muelle/internal/git"
 	"github.com/carlescs/muelle/internal/server"
 	"github.com/carlescs/muelle/internal/store"
+	"github.com/carlescs/muelle/internal/updates"
 )
 
 func env(key, def string) string {
@@ -80,6 +81,10 @@ func serve() error {
 	if err != nil || every < 10*time.Second {
 		return errors.New("MUELLE_POLL_INTERVAL debe ser una duración de al menos 10s, por ejemplo 2m")
 	}
+	updatesEvery, err := time.ParseDuration(env("MUELLE_UPDATE_INTERVAL", "6h"))
+	if err != nil || updatesEvery < 15*time.Minute {
+		return errors.New("MUELLE_UPDATE_INTERVAL debe ser una duración de al menos 15m, por ejemplo 6h")
+	}
 	dir, err := filepath.Abs(env("MUELLE_DATA_DIR", "/volume1/docker/muelle"))
 	if err != nil {
 		return err
@@ -101,7 +106,8 @@ func serve() error {
 		return err
 	}
 	engine := deploy.New(st, git.New(dir, "http:https"), docker.New(dir))
-	srv := server.New(engine, users)
+	upd := updates.New(st, engine.Docker, os.Getenv("MUELLE_GITHUB_TOKEN"))
+	srv := server.New(engine, users, upd)
 	if srv.Warning = engine.Docker.MountWarning(ctx); srv.Warning != "" {
 		log.Print("AVISO: ", srv.Warning)
 	}
@@ -110,6 +116,7 @@ func serve() error {
 	wg.Go(func() { engine.Work(ctx) })
 	wg.Go(func() { engine.Poll(ctx, every) })
 	wg.Go(func() { engine.WatchContainers(ctx) })
+	wg.Go(func() { upd.Run(ctx, updatesEvery) })
 
 	ui := srv.UI(ctx)
 	if env("MUELLE_BLOCK_CONTAINERS", "false") == "true" {

@@ -19,7 +19,12 @@ function toast(msg) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.classList.remove('on'), 5000);
 }
 
+// Parte de la ruta puede salir de la dirección de la página. Sin puntos, barras invertidas ni
+// barras dobles, un enlace preparado no puede llevar la petición a otro sitio.
+const API_PATH = /^(?:\/[\w-]+)+(?:\?[\w.~!*'()%=&-]*)?$/;
+
 async function call(method, path, body) {
+  if (!API_PATH.test(path)) throw new Error('No existe');
   const res = await fetch('/api' + path, {
     method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined,
   });
@@ -218,8 +223,10 @@ async function setupView(v, step, id) {
     h('form', { onsubmit: act(async () => { location.hash = '#/setup/stacks/' + await repo.save(); }) }, repo.fields, h('button', { cls: 'primary' }, 'Continuar')), h('p', {}, skip('Hacerlo más tarde'))));
 }
 
+const stackPath = name => '/stacks/' + encodeURIComponent(name);
+
 async function deploy(name, body = {}) {
-  await call('POST', `/stacks/${name}/deploy`, body);
+  await call('POST', `${stackPath(name)}/deploy`, body);
   if (location.hash === '#/stack/' + name) await route(); else location.hash = '#/stack/' + name;
 }
 
@@ -250,17 +257,19 @@ async function paintStacks(v, w) {
       h('div', {}, statusOf(s.last)),
       h('div', { cls: 'info' }, s.last ? [
         h('div', { cls: 'clip', title: s.last.error || s.last.message }, s.last.error || s.last.message || '…'),
-        h('small', {}, [ago(s.last.finished ?? s.last.created), version(s.last), s.pending && 'cambios sin desplegar'].filter(Boolean).join(' · ')),
-      ] : h('small', {}, s.file)),
+        h('small', {}, [ago(s.last.finished ?? s.last.created), version(s.last), s.pending && 'cambios sin desplegar', updateCount(s.updates)].filter(Boolean).join(' · ')),
+      ] : h('small', {}, [s.file, updateCount(s.updates)].filter(Boolean).join(' · '))),
       h('div', { cls: 'actions' }, can('operator') && h('button', { cls: s.pending ? 'primary' : '', disabled: active(s.last), onclick: act(() => deploy(s.name)) }, 'Desplegar')),
     ))) : h('div', { cls: 'list empty' }, h('h2', {}, 'Todavía no hay stacks'),
       h('p', { cls: 'muted' }, can('admin') ? 'Añade un repositorio Git con ficheros compose y elige cuáles quieres gestionar desde aquí.' : 'Un administrador tiene que añadirlos.'),
       can('admin') && h('a', { cls: 'button', href: '#/repos' }, 'Añadir un repositorio')));
 }
 
+const updateCount = n => n > 0 && (n === 1 ? '1 actualización de imagen' : `${n} actualizaciones de imágenes`);
+
 // ---- Detalle de un stack ----
 async function stackView(v, name) {
-  const data = await call('GET', '/stacks/' + name);
+  const data = await call('GET', stackPath(name));
   if (v !== view) return;
   const s = data.stack, live = h('div');
   const out = h('div');
@@ -273,11 +282,11 @@ async function stackView(v, name) {
       h('div', { cls: 'grow' }, h('h1', {}, name), h('span', { cls: 'muted mono' }, s.file)),
       can('operator') && h('button', { onclick: act(async () => {
         out.replaceChildren(h('pre', {}, 'Simulando…'));
-        const r = await call('POST', `/stacks/${name}/preview`);
+        const r = await call('POST', `${stackPath(name)}/preview`);
         out.replaceChildren(h('p', { cls: 'help' }, 'Simulación: no se ha tocado ningún contenedor ni descargado ninguna imagen.'), h('pre', {}, r.output));
       }) }, 'Simular'),
       can('operator') && h('button', { onclick: act(async () => {
-        const r = await call('GET', `/stacks/${name}/logs`);
+        const r = await call('GET', `${stackPath(name)}/logs`);
         out.replaceChildren(h('pre', {}, r.output || 'Sin registros.')); out.firstChild.scrollTop = 1e9;
       }) }, 'Ver logs'),
       can('operator') && h('button', { cls: 'primary', onclick: act(() => deploy(name)) }, 'Desplegar')),
@@ -285,7 +294,7 @@ async function stackView(v, name) {
     ...(can('admin') ? [
     h('h2', {}, 'Configuración'),
     h('form', { onsubmit: act(async () => {
-      await call('PUT', '/stacks/' + name, { env: env.value, tagVar: tagVar.value, autoDeploy: auto.checked });
+      await call('PUT', stackPath(name), { env: env.value, tagVar: tagVar.value, autoDeploy: auto.checked });
       toast('Guardado. Las variables se aplican en el próximo despliegue.');
     }) },
       h('label', { cls: 'check' }, auto, h('span', {}, 'Desplegar al cambiar en Git',
@@ -301,15 +310,28 @@ async function stackView(v, name) {
     h('p', { cls: 'muted' }, 'Los contenedores, volúmenes y datos siguen como están.'),
     h('button', { cls: 'danger', onclick: act(async () => {
       if (!confirm(`¿Quitar ${name} de Muelle? Se pierde su historial y sus variables, pero los contenedores siguen funcionando.`)) return;
-      await call('DELETE', '/stacks/' + name); location.hash = '#/';
+      await call('DELETE', stackPath(name)); location.hash = '#/';
     }) }, 'Quitar stack')] : []));
   await liveView(v, name, live, data);
 }
 
 // liveView repinta solo lo que cambia, para no pisar lo que se esté escribiendo en el formulario.
 async function liveView(v, name, el, data) {
-  const logs = {}, seen = new Set(); // seen: despliegues cuyo registro ya se abrió solo
-  const paint = () => { if (v === view) paintLive(name, el, data, logs, toggle); };
+  const logs = { open: null, byId: new Map() }, seen = new Set(); // seen: despliegues cuyo registro ya se abrió solo
+  // Notas de versión abiertas, por servicio. Se conserva el elemento al repintar, con lo que se haya desplegado en él.
+  const notes = {
+    open: new Map(),
+    toggle: async s => {
+      if (!notes.open.delete(s.service)) notes.open.set(s.service, notesPanel(await call('GET', `${stackPath(name)}/notes?service=${encodeURIComponent(s.service)}`)));
+      paint();
+    },
+    check: async () => {
+      const r = await call('POST', `${stackPath(name)}/updates`), n = r.services.filter(hasUpdate).length;
+      data.updates = r; notes.open.clear(); paint();
+      toast(n ? updateCount(n) : 'No hay imágenes nuevas');
+    },
+  };
+  const paint = () => { if (v === view) paintLive(name, el, data, logs, toggle, notes); };
   const toggle = async id => { logs.open = logs.open === id ? 0 : id; if (logs.open) await loadLog(logs); paint(); };
   const update = async () => {
     const last = data.deployments[0];
@@ -321,11 +343,11 @@ async function liveView(v, name, el, data) {
   };
   const w = { run: async topics => {
     if (['*', 'state', 'containers:' + name].some(t => topics.has(t))) {
-      data = await call('GET', '/stacks/' + name);
+      data = await call('GET', stackPath(name));
       if (v === view) await update();
     } else if (logs.open && topics.has('log:' + logs.open)) {
       await loadLog(logs);
-      if (v === view) growLog(el, logs[logs.open]?.text);
+      if (v === view) growLog(el, logs.byId.get(logs.open)?.text);
     }
   } };
   await update().catch(() => { pending.add('*'); });
@@ -334,8 +356,8 @@ async function liveView(v, name, el, data) {
 
 async function loadLog(logs) {
   const id = logs.open;
-  logs[id] ??= { text: '', offset: 0 };
-  const l = logs[id];
+  if (!logs.byId.has(id)) logs.byId.set(id, { text: '', offset: 0 });
+  const l = logs.byId.get(id);
   // Ya terminado, llega en trozos y no habrá más avisos: se lee hasta el final.
   while (!l.done) {
     const { offset } = l, r = await call('GET', `/deployments/${id}/log?offset=${offset}`);
@@ -356,7 +378,51 @@ function growLog(el, text) {
   if (stick) pre.scrollTop = 1e9;
 }
 
-function paintLive(name, el, data, logs, toggle) {
+const hasUpdate = s => s.rebuilt || s.newerTag;
+
+function updateText(s) {
+  const out = [];
+  if (s.rebuilt) {
+    const to = s.latest && s.latest !== s.version ? ` (${s.latest})` : '';
+    out.push(`Hay una imagen más reciente${to}. ` + (s.pinned ? 'Cambia el digest en el compose para usarla.' : 'Se instala al desplegar.'));
+  }
+  if (s.newerTag) out.push(`Hay una versión más nueva: ${s.newerTag}. Cambia el tag en el compose para usarla.`);
+  return out;
+}
+
+function updatesSection(u, notes) {
+  const shown = (u?.services ?? []).filter(s => hasUpdate(s) || s.error);
+  return [
+    h('div', { cls: 'head section' }, h('h2', { cls: 'grow' }, 'Actualizaciones'),
+      can('operator') && h('button', { onclick: act(notes.check) }, 'Buscar actualizaciones')),
+    shown.length > 0 && h('div', { cls: 'list' }, shown.map(s => h('div', { cls: 'row update' },
+      h('div', {}, h('strong', {}, s.service), h('small', { cls: 'mono' }, s.image)),
+      h('div', { cls: 'info' }, updateText(s).map(t => h('div', {}, t)),
+        s.version && h('small', {}, 'En marcha: ' + s.version),
+        s.error && h('small', {}, 'No se ha podido comprobar del todo: ' + s.error)),
+      h('div', { cls: 'actions' },
+        hasUpdate(s) && h('button', { cls: 'quiet', 'aria-expanded': String(notes.open.has(s.service)), onclick: act(() => notes.toggle(s)) }, 'Novedades')),
+      notes.open.get(s.service)))),
+    h('p', { cls: 'help' }, u ? `${shown.length ? 'Comprobado' : 'Sin imágenes nuevas. Comprobado'} ${ago(u.checked)}.` : 'Aún no se ha comprobado.'),
+  ].filter(Boolean);
+}
+
+const external = (href, text) => h('a', { href, target: '_blank', rel: 'noreferrer' }, text);
+
+function notesHeading(n) {
+  if (!n.releases.length) return 'El proyecto no publica notas de versión en GitHub.';
+  if (!n.to) return 'No se puede relacionar tu imagen con las versiones publicadas. Estas son las últimas:';
+  return n.from === n.to ? `Las dos imágenes son de la versión ${n.to}:` : `Cambios de ${n.from} a ${n.to}:`;
+}
+
+// notesPanel enseña el Markdown tal cual: lo escribe gente ajena y así no hay HTML que limpiar.
+const notesPanel = n => h('div', { cls: 'notes' }, h('p', {}, notesHeading(n)),
+  n.releases.map((r, i) => h('details', { open: i === 0 },
+    h('summary', {}, r.name || r.tag_name, h('small', {}, ago(r.published_at))),
+    h('div', { cls: 'notes-body' }, r.body?.trim() || 'Sin descripción.'), external(r.html_url, 'Ver en GitHub'))),
+  h('p', {}, n.more && 'Hay más versiones que no se muestran aquí. ', external(n.url, 'Todas las versiones')));
+
+function paintLive(name, el, data, logs, toggle, notes) {
   const current = data.summary.current;
   const old = el.querySelector('pre'), stick = !old || atEnd(old), top = old?.scrollTop;
   el.replaceChildren(
@@ -366,6 +432,7 @@ function paintLive(name, el, data, logs, toggle) {
     data.containers?.length ? h('div', { cls: 'list' }, data.containers.map(c => h('div', { cls: 'row cont' },
       h('strong', {}, c.name), containerStatus(c), h('span', { cls: 'mono muted info' }, c.image))))
       : h('p', { cls: 'muted' }, 'No hay contenedores de este proyecto en el NAS.'),
+    ...updatesSection(data.updates, notes),
     h('h2', {}, 'Despliegues'),
     data.deployments.length ? h('div', { cls: 'list' }, data.deployments.map(d => h('div', { cls: 'row deploy' },
       h('span', { cls: 'muted' }, '#' + d.id), statusOf(d),
@@ -378,7 +445,7 @@ function paintLive(name, el, data, logs, toggle) {
           if (confirm(`¿Volver ${name} al despliegue #${d.id}? Se usan el compose y las imágenes de entonces. Los datos y las variables de Muelle no cambian.`)) await deploy(name, { rollbackOf: d.id });
         }) }, 'Volver a este'),
         can('operator') && d.started && h('button', { cls: 'quiet', 'aria-expanded': String(logs.open === d.id), onclick: act(() => toggle(d.id)) }, 'Registro')),
-      logs.open === d.id && logs[d.id] && logRow(logs[d.id].text))))
+      logs.open === d.id && logs.byId.has(d.id) && logRow(logs.byId.get(d.id).text))))
       : h('p', { cls: 'muted' }, 'Aún no se ha desplegado con Muelle. Usa «Simular» para ver qué cambiaría.'));
   const pre = el.querySelector('pre');
   if (pre) pre.scrollTop = stick ? 1e9 : top;
@@ -548,8 +615,11 @@ async function accountView(v) {
 
 // ---- Rutas ----
 const VIEWS = { repos: reposView, users: usersView, account: accountView, setup: setupView };
+// El nombre sale de la dirección y acaba en la ruta de la API: con «..» un enlace preparado
+// dirigiría las peticiones a otra parte. Es la misma regla que aplica el servidor.
+const STACK_NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 function viewFor(page, arg) {
-  if (page === 'stack' && arg) return stackView;
+  if (page === 'stack' && STACK_NAME.test(arg)) return stackView;
   return Object.hasOwn(VIEWS, page) ? VIEWS[page] : stacksView;
 }
 

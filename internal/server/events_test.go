@@ -11,7 +11,6 @@ import (
 
 	"github.com/carlescs/muelle/internal/events"
 	"github.com/carlescs/muelle/internal/model"
-	"github.com/carlescs/muelle/internal/server"
 	"github.com/carlescs/muelle/internal/testkit"
 )
 
@@ -19,7 +18,7 @@ func TestEvents(t *testing.T) {
 	f := testkit.New(t, map[string]string{"a/compose.yaml": testkit.Sleeper}, "a")
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
-	h := server.New(f.Engine, f.Users).UI(ctx)
+	h := newServer(f).UI(ctx)
 	expect(t, h, nil, "GET", "/api/events", "", 401)
 
 	srv := httptest.NewServer(h)

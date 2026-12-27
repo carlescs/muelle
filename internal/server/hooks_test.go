@@ -16,17 +16,18 @@ import (
 	"github.com/carlescs/muelle/internal/model"
 	"github.com/carlescs/muelle/internal/server"
 	"github.com/carlescs/muelle/internal/testkit"
+	"github.com/carlescs/muelle/internal/updates"
 )
 
 func TestMain(m *testing.M) { testkit.Main(m) }
 
 func newServer(f *testkit.Fixture) *server.Server {
-	return server.New(f.Engine, f.Users)
+	return server.New(f.Engine, f.Users, updates.New(f.Engine.Store, f.Engine.Docker, ""))
 }
 
 // brokenServer es como newServer, pero los usuarios están en una base de datos que no responde.
 func brokenServer(t *testing.T, f *testkit.Fixture) *server.Server {
-	return server.New(f.Engine, auth.New(testkit.ClosedDB(t, f.DB)))
+	return server.New(f.Engine, auth.New(testkit.ClosedDB(t, f.DB)), updates.New(f.Engine.Store, f.Engine.Docker, ""))
 }
 
 func do(h http.Handler, method, path, body string, hdr map[string]string) *httptest.ResponseRecorder {
