@@ -94,7 +94,11 @@ public class AppTests : Test
             await ui.ExpectAsync(200, Site.From(Site.Origin), "POST", "/api/login/passkey", d.Get(challenge));
         }
         Assert.Contains("lastUsed", await ui.ExpectAsync(200, admin, "GET", "/api/me/passkeys"));
-        await ui.ExpectAsync(200, admin, "GET", "/api/state");
+        // Lee un repositorio: comprueba que puede ejecutar programas, aunque el núcleo sea antiguo.
+        var token = Fixture.Secret("token");
+        var repo = await (await Source.CreateAsync(this, new() { ["a/compose.yaml"] = "services: {}" })).ServeAsync(token);
+        await ui.ExpectAsync(200, admin, "POST", "/api/repos", $$"""{"url":"{{repo}}","token":"{{token}}"}""");
+        Assert.Contains(repo, await ui.ExpectAsync(200, admin, "GET", "/api/state"));
         await ui.ExpectAsync(200, null, "GET", "/");
 
         // Con los puertos ocupados, un segundo Muelle termina en vez de quedarse a medias.

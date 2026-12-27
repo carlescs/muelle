@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using Muelle.Command;
 using Muelle.Common;
@@ -119,6 +121,27 @@ public class BasicTests : Test
         Assert.Empty(names.Except(allowed));
         Assert.Contains("HOME=/datos/home\n", res.Text);
         Assert.Contains("PROPIA=sí\n", res.Text);
+    }
+
+    /// <summary>Un programa no puede leer lo que Muelle tiene abierto, ni retener la salida de otro.</summary>
+    [Fact]
+    public async Task CommandsInheritNoFiles()
+    {
+        var c = new Commands("/datos");
+        using var file = File.OpenRead("/etc/passwd");
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        string[] opened = [file.Name, new FileInfo($"/proc/self/fd/{listener.Server.Handle}").LinkTarget!];
+        // Las dos salidas de cada uno y después todo lo que tiene abierto.
+        var all = await Task.WhenAll(Enumerable.Range(0, 20).Select(async _ =>
+            (await c.CaptureAsync("sh", ["-c", "readlink /proc/$$/fd/1 /proc/$$/fd/2; for f in /proc/$$/fd/*; do readlink $f; done"], [], Ct)).Text.Split('\n', StringSplitOptions.RemoveEmptyEntries)));
+        foreach (var files in all)
+        {
+            // Quien ejecuta las pruebas puede dejar abiertos otros ficheros: esos sí se heredan.
+            var others = all.Where(x => x != files).SelectMany(x => x[..2]);
+            Assert.True(files.Length >= 5);
+            Assert.Empty(files.Intersect(others.Concat(opened)));
+        }
     }
 
     [Fact]
