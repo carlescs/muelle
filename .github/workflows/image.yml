@@ -2,13 +2,13 @@ name: Imagen
 
 # Prueba y publica ghcr.io/<propietario>/muelle para amd64 y arm64:
 #   - push a main: latest y sha-<commit>
-#   - tag vX.Y.Z: X.Y.Z y X.Y, y crea la release de GitHub
+#   - si hay cambios que publicar: además X.Y.Z y X.Y, y crea el tag y la release de GitHub.
+#     La versión sale de los mensajes de los commits (.github/version.sh)
 # En los pull requests solo se prueba y se construye.
 # Lydius analiza el código y la cobertura de las pruebas en main y en los pull requests.
 on:
   push:
     branches: [main]
-    tags: ['v*.*.*']
   pull_request:
   workflow_dispatch:
 
@@ -20,6 +20,30 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  version:
+    name: Versión y commits
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.next.outputs.tag }}
+    steps:
+      # Con todo el historial y los tags.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # En un pull request, HEAD es la fusión de main (HEAD^1) con la rama (HEAD^2).
+      - name: Los commits siguen Conventional Commits
+        if: github.event_name == 'pull_request'
+        run: .github/version.sh check 'HEAD^1..HEAD^2'
+      - name: Calcula la siguiente versión
+        id: next
+        if: github.ref == 'refs/heads/main'
+        run: |
+          tag=$(.github/version.sh next)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Versión: ${tag:-sin cambios que publicar}" >> "$GITHUB_STEP_SUMMARY"
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -56,7 +80,6 @@ jobs:
   lydius:
     name: Análisis de Lydius
     needs: test
-    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -106,7 +129,7 @@ jobs:
         run: lydius scan --path . --coverage coverage.cobertura.xml
 
   image:
-    needs: test
+    needs: [version, test]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -131,8 +154,8 @@ jobs:
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=sha
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{version}},value=${{ needs.version.outputs.tag }},enable=${{ needs.version.outputs.tag != '' }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.version.outputs.tag }},enable=${{ needs.version.outputs.tag != '' }}
       # Go compila de forma cruzada y la imagen final no ejecuta nada: no hace falta QEMU.
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -144,29 +167,22 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  # Solo cuando la imagen ya está publicada. Un tag con sufijo (v1.2.3-rc.1) crea una versión preliminar.
+  # Solo cuando la imagen ya está publicada. Crea también el tag, en el commit de la imagen.
   release:
     name: Release de GitHub
-    needs: image
-    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    needs: [version, image]
+    if: ${{ needs.version.outputs.tag != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      contents: write # crear la release
+      contents: write # crear el tag y la release
     steps:
       - name: Crea la release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.version.outputs.tag }}
           IMAGE: ghcr.io/${{ github.repository_owner }}/muelle
         run: |
-          # Al repetir el workflow, o si la release se creó a mano, se conserva la que hay.
-          if gh release view "$TAG" > /dev/null 2>&1; then
-            echo "::notice title=Release sin cambios::La release $TAG ya existe."
-            exit 0
-          fi
-          options=()
-          if [[ "$TAG" == *-* ]]; then options+=(--prerelease); fi
-          gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes \
-            --notes "Imagen: \`$IMAGE:${TAG#v}\`" "${options[@]}"
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --generate-notes \
+            --notes "Imagen: \`$IMAGE:${TAG#v}\`"
