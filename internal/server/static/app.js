@@ -47,12 +47,22 @@ const act = fn => async ev => {
   } finally { b.disabled = false; }
 };
 
-// formDialog abre un formulario en un diálogo modal, que se cierra cuando submit termina bien.
-function formDialog(title, label, submit, ...fields) {
-  const dlg = h('dialog', { onclose: () => dlg.remove(), 'aria-label': title }, h('form', { onsubmit: act(async () => { await submit(); dlg.close(); }) },
-    h('h2', {}, title), ...fields, h('div', { cls: 'notice bad', role: 'alert', hidden: true }),
-    h('div', { cls: 'actions' }, h('button', { cls: 'primary' }, label), h('button', { type: 'button', onclick: () => dlg.close() }, 'Cancelar'))));
+// openDialog abre un formulario en un diálogo modal, que se cierra cuando submit termina bien.
+function openDialog(title, submit, fields, buttons, props) {
+  const dlg = h('dialog', { onclose: () => dlg.remove(), 'aria-label': title, ...props }, h('form', { onsubmit: act(async () => { await submit(); dlg.close(); }) },
+    h('h2', {}, title), ...fields, h('div', { cls: 'notice bad', role: 'alert', hidden: true }), h('div', { cls: 'actions' }, buttons)));
   document.body.append(dlg); dlg.showModal();
+}
+const cancelButton = props => h('button', { type: 'button', onclick: ev => ev.currentTarget.closest('dialog').close(), ...props }, 'Cancelar');
+
+function formDialog(title, label, submit, ...fields) {
+  openDialog(title, submit, fields, [h('button', { cls: 'primary' }, label), cancelButton()]);
+}
+
+// confirmDialog pide confirmación antes de submit. El foco empieza en «Cancelar», para que un Intro de más no confirme.
+function confirmDialog(title, text, label, submit, cls = 'primary danger') {
+  openDialog(title, submit, [h('p', { id: 'confirm-text' }, text)], [h('button', { cls }, label), cancelButton({ autofocus: true })],
+    { role: 'alertdialog', 'aria-describedby': 'confirm-text' });
 }
 const closeDialogs = () => document.querySelectorAll('dialog').forEach(d => d.close());
 
@@ -284,8 +294,7 @@ async function stackView(v, name) {
       h('button', { onclick: act(async () => copy(s.hookSecret)) }, 'Copiar secreto')),
     h('h2', {}, 'Quitar de Muelle'),
     h('p', { cls: 'muted' }, 'Los contenedores, volúmenes y datos siguen como están.'),
-    h('button', { cls: 'danger', onclick: act(async () => {
-      if (!confirm(`¿Quitar ${name} de Muelle? Se pierde su historial y sus variables, pero los contenedores siguen funcionando.`)) return;
+    h('button', { cls: 'danger', onclick: () => confirmDialog(`¿Quitar ${name} de Muelle?`, 'Se pierde su historial y sus variables, pero los contenedores siguen funcionando.', 'Quitar', async () => {
       await call('DELETE', stackPath(name)); location.hash = '#/';
     }) }, 'Quitar stack')] : []));
   await liveView(v, name, live, data);
@@ -417,9 +426,8 @@ function paintLive(name, el, data, logs, toggle, notes) {
         d.error && h('small', {}, d.error)),
       h('small', {}, ago(d.finished ?? d.created)),
       h('div', { cls: 'actions' },
-        can('operator') && d.status === 'success' && d.id !== current?.id && h('button', { onclick: act(async () => {
-          if (confirm(`¿Volver ${name} al despliegue #${d.id}? Se usan el compose y las imágenes de entonces. Los datos y las variables de Muelle no cambian.`)) await deploy(name, { rollbackOf: d.id });
-        }) }, 'Volver a este'),
+        can('operator') && d.status === 'success' && d.id !== current?.id && h('button', { onclick: () => confirmDialog(`¿Volver ${name} al despliegue #${d.id}?`, 'Se usan el compose y las imágenes de entonces. Los datos y las variables de Muelle no cambian.', 'Volver a este',
+          () => deploy(name, { rollbackOf: d.id }), 'primary') }, 'Volver a este'),
         can('operator') && d.started && h('button', { cls: 'quiet', 'aria-expanded': String(logs.open === d.id), onclick: act(() => toggle(d.id)) }, 'Registro')),
       logs.open === d.id && logs.byId.has(d.id) && logRow(logs.byId.get(d.id).text))))
       : h('p', { cls: 'muted' }, 'Aún no se ha desplegado con Muelle. Usa «Simular» para ver qué cambiaría.'));
@@ -439,7 +447,10 @@ function containerStatus(c) {
 async function copy(text) {
   // El portapapeles solo existe con HTTPS; en la red local se muestra para copiarlo a mano.
   if (navigator.clipboard) { await navigator.clipboard.writeText(text); toast('Copiado'); }
-  else prompt('Copia este valor:', text);
+  else {
+    const value = h('input', { value: text, readonly: '', cls: 'mono', onfocus: () => value.select() });
+    openDialog('Copiar secreto', () => {}, [h('label', {}, 'Copia este valor', h('small', {}, 'Sin HTTPS, el navegador no deja copiarlo automáticamente.'), value)], [h('button', {}, 'Cerrar')]);
+  }
 }
 
 // ---- Repositorios ----
@@ -487,6 +498,13 @@ async function stackPicker(r) {
     }) }, 'Añadir los marcados') : h('p', {}, 'No hay ningún compose.yaml ni docker-compose.yml en esta rama.'));
 }
 
+function tokenFor(r) {
+  const token = h('input', { type: 'password', autocomplete: 'off', required: !r.hasToken });
+  formDialog(r.hasToken ? 'Cambiar token' : 'Añadir token', 'Guardar', async () => {
+    await call('PUT', '/repos/' + r.id, { token: token.value }); toast('Token actualizado'); await route();
+  }, h('label', {}, 'Nuevo token de acceso', r.hasToken && h('small', {}, 'Déjalo vacío para quitarlo.'), token));
+}
+
 function repoPanel(r) {
   const found = h('div');
   const scan = async () => found.replaceChildren(await stackPicker(r));
@@ -494,11 +512,8 @@ function repoPanel(r) {
     h('div', { cls: 'head' }, h('div', { cls: 'grow' }, h('strong', { cls: 'mono' }, r.url),
       h('small', { cls: 'help' }, `Rama ${r.branch} · ${r.head.slice(0, 7)} · comprobado ${ago(r.lastCheck)}`)),
       h('button', { onclick: act(scan) }, 'Elegir stacks'),
-      h('button', { onclick: act(async () => {
-        const t = prompt('Nuevo token de acceso (vacío para quitarlo):'); if (t === null) return;
-        await call('PUT', '/repos/' + r.id, { token: t }); toast('Token actualizado'); await route();
-      }) }, r.hasToken ? 'Cambiar token' : 'Añadir token'),
-      h('button', { cls: 'danger', onclick: act(async () => { if (confirm('¿Quitar este repositorio de Muelle?')) { await call('DELETE', '/repos/' + r.id); await route(); } }) }, 'Quitar')),
+      h('button', { onclick: () => tokenFor(r) }, r.hasToken ? 'Cambiar token' : 'Añadir token'),
+      h('button', { cls: 'danger', onclick: () => confirmDialog('¿Quitar este repositorio de Muelle?', r.url, 'Quitar', async () => { await call('DELETE', '/repos/' + r.id); await route(); }) }, 'Quitar')),
     r.lastError && h('div', { cls: 'notice bad' }, r.lastError), found,
     h('details', {}, h('summary', {}, 'Webhook de GitHub (opcional)'),
       h('p', { cls: 'help' }, 'Sin él, los cambios se detectan por sondeo. Para que sea inmediato, crea en GitHub un webhook con el evento «push», tipo application/json y estos datos:'),
@@ -527,8 +542,8 @@ async function usersView(v) {
         h('div', { cls: 'actions' },
           u.id !== me.id && h('button', { onclick: act(() => passwordFor(u)) }, 'Contraseña'),
           u.id !== me.id && h('button', { onclick: act(() => save({ disabled: !u.disabled })) }, u.disabled ? 'Activar' : 'Desactivar'),
-          u.id !== me.id && h('button', { cls: 'danger', onclick: act(async () => {
-            if (confirm(`¿Eliminar a ${u.username}?`)) { await call('DELETE', '/users/' + u.id); await route(); }
+          u.id !== me.id && h('button', { cls: 'danger', onclick: () => confirmDialog(`¿Eliminar a ${u.username}?`, 'Dejará de poder entrar en Muelle.', 'Eliminar', async () => {
+            await call('DELETE', '/users/' + u.id); await route();
           }) }, 'Eliminar')));
     })));
 }

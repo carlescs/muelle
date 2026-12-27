@@ -56,6 +56,7 @@ button:hover { background: var(--color-hover); }
 button.primary { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-on-accent); }
 button.primary:hover { filter: brightness(1.1); }
 button.danger { color: var(--color-bad); }
+button.primary.danger { background: var(--color-bad); border-color: var(--color-bad); color: var(--color-on-accent); }
 button.quiet { border-color: transparent; background: none; color: var(--color-muted); }
 button:disabled { opacity: .55; cursor: default; }
 .list { background: var(--color-surface); border: 1px solid var(--color-line); border-radius: 10px; overflow: hidden; }
@@ -105,7 +106,8 @@ details { margin-top: 12px; } summary { cursor: pointer; font-weight: 600; }
 .row.user { grid-template-columns: minmax(0, 1fr) 130px 160px 325px; }
 .row.user select { margin: 0; }
 dialog { margin: auto; border: 0; padding: 0; background: none; color: inherit; width: min(520px, 92vw); }
-dialog h2 { margin-top: 0; }
+dialog h2 { margin-top: 0; overflow-wrap: anywhere; }
+dialog p { overflow-wrap: anywhere; }
 dialog::backdrop { background: rgb(0 0 0 / .5); }
 @media (max-width: 1100px) {
   .row.stack, .row.deploy, .row.cont, .row.update, .row.user { grid-template-columns: minmax(0, 1fr) auto; }
