@@ -37,9 +37,10 @@ public class BasicTests : Test
         hub.Publish(Topics.Containers("web"));
         await a.WaitAsync(Ct);
         Assert.Equal(["containers:web"], a.Take());
+        var pending = b.Pending;
         b.Dispose();
         hub.Publish("otro");
-        Assert.DoesNotContain("otro", b.Take());
+        Assert.DoesNotContain("otro", pending);
     }
 
     [Theory]
@@ -78,13 +79,14 @@ public class BasicTests : Test
     }
 
     [Theory]
-    [InlineData("postgres://u:secreta@:x/")]
-    [InlineData("password=secreta port=x")]
-    [InlineData("password='secreta")]
+    [InlineData("postgres://u:CLAVE@:x/")]
+    [InlineData("password=CLAVE port=x")]
+    [InlineData("password='CLAVE")]
     public void HidesPasswordsOfInvalidConnections(string text)
     {
-        var e = Assert.Throws<Failure>(() => ConnectionSettings.Parse(text, _ => null));
-        Assert.DoesNotContain("secreta", e.ToString());
+        var password = Fixture.Secret("secreta");
+        var e = Assert.Throws<Failure>(() => ConnectionSettings.Parse(text.Replace("CLAVE", password), _ => null));
+        Assert.DoesNotContain(password, e.ToString());
     }
 
     // ---- Programas externos ----

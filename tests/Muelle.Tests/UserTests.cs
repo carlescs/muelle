@@ -13,6 +13,12 @@ namespace Muelle.Tests;
 
 public class UserTests : Test
 {
+    // Contraseñas de los demás usuarios.
+    private static readonly string shared = Fixture.Secret("otra-clave-larga"),
+        first = Fixture.Secret("clave-de-ana-1"),
+        second = Fixture.Secret("clave-de-ana-2"),
+        changed = Fixture.Secret("clave-nueva-123");
+
     private async Task<(Fixture, Site)> SiteAsync()
     {
         var f = await Fixture.CreateAsync(this, new() { ["a/compose.yaml"] = Sleeper }, ["a"]);
@@ -30,11 +36,11 @@ public class UserTests : Test
         foreach (var p in (string[])["/api/state", "/api/users", "/api/me", "/api/stacks/a"]) await s.ExpectAsync(401, null, "GET", p);
         var admin = await s.LoginAsync("Admin", Fixture.Password);
         foreach (var u in (string[])["viewer", "operator"])
-            await s.ExpectAsync(200, admin, "POST", "/api/users", $$"""{"username":"{{u}}","password":"otra-clave-larga","role":"{{u}}"}""");
-        await s.ExpectAsync(400, admin, "POST", "/api/users", """{"username":"viewer","password":"otra-clave-larga","role":"viewer"}""");
+            await s.ExpectAsync(200, admin, "POST", "/api/users", $$"""{"username":"{{u}}","password":"{{shared}}","role":"{{u}}"}""");
+        await s.ExpectAsync(400, admin, "POST", "/api/users", $$"""{"username":"viewer","password":"{{shared}}","role":"viewer"}""");
         await s.ExpectAsync(400, admin, "POST", "/api/users", """{"username":"x","password":"corta","role":"viewer"}""");
-        await s.ExpectAsync(400, admin, "POST", "/api/users", """{"username":"x","password":"otra-clave-larga","role":"root"}""");
-        var (viewer, op) = (await s.LoginAsync("viewer", "otra-clave-larga"), await s.LoginAsync("operator", "otra-clave-larga"));
+        await s.ExpectAsync(400, admin, "POST", "/api/users", $$"""{"username":"x","password":"{{shared}}","role":"root"}""");
+        var (viewer, op) = (await s.LoginAsync("viewer", shared), await s.LoginAsync("operator", shared));
 
         foreach (var (method, path) in new[] { ("POST", "/api/stacks/a/deploy"), ("GET", "/api/stacks/a/logs"), ("POST", "/api/repos/r1/check"), ("GET", "/api/deployments/1/log") })
             await s.ExpectAsync(403, viewer, method, path, "{}");
@@ -59,19 +65,19 @@ public class UserTests : Test
     {
         var (f, s) = await SiteAsync();
         var (admin, other) = (await s.AdminAsync(), await s.AdminAsync());
-        await s.ExpectAsync(400, admin, "PUT", "/api/me/password", """{"current":"mal","new":"clave-nueva-123"}""");
-        await s.ExpectAsync(200, admin, "PUT", "/api/me/password", $$"""{"current":"{{Fixture.Password}}","new":"clave-nueva-123"}""");
+        await s.ExpectAsync(400, admin, "PUT", "/api/me/password", $$"""{"current":"mal","new":"{{changed}}"}""");
+        await s.ExpectAsync(200, admin, "PUT", "/api/me/password", $$"""{"current":"{{Fixture.Password}}","new":"{{changed}}"}""");
         await s.ExpectAsync(200, admin, "GET", "/api/me");
         await s.ExpectAsync(401, other, "GET", "/api/me");
 
-        await s.ExpectAsync(200, admin, "POST", "/api/users", """{"username":"ana","password":"clave-de-ana-1","role":"operator"}""");
+        await s.ExpectAsync(200, admin, "POST", "/api/users", $$"""{"username":"ana","password":"{{first}}","role":"operator"}""");
         var path = await UserPathAsync(f, "ana");
-        var ana = await s.LoginAsync("ana", "clave-de-ana-1");
+        var ana = await s.LoginAsync("ana", first);
         await s.ExpectAsync(200, admin, "PUT", path, """{"role":"viewer"}"""); // el rol cambia sin volver a entrar
         await s.ExpectAsync(403, ana, "POST", "/api/stacks/a/deploy", "{}");
         await s.ExpectAsync(200, admin, "PUT", path, """{"role":"viewer","disabled":true}""");
         await s.ExpectAsync(401, ana, "GET", "/api/me");
-        await s.ExpectAsync(401, null, "POST", "/api/login", """{"username":"ana","password":"clave-de-ana-1"}""");
+        await s.ExpectAsync(401, null, "POST", "/api/login", $$"""{"username":"ana","password":"{{first}}"}""");
         await s.ExpectAsync(404, admin, "PUT", "/api/users/999", """{"role":"viewer"}""");
 
         var self = await UserPathAsync(f, "admin");
@@ -151,7 +157,7 @@ public class UserTests : Test
         await users.PrepareSetupAsync(Fixture.SetupPassword, Ct);
         Assert.Contains("true", await s.ExpectAsync(200, null, "GET", "/api/setup/status"));
         await s.ExpectAsync(400, null, "POST", "/api/setup", Body("otra-cosa-larga", "carles", Fixture.Password));
-        await s.ExpectAsync(400, null, "POST", "/api/setup", Body(Fixture.SetupPassword, "carles", "corta"));
+        await s.ExpectAsync(400, null, "POST", "/api/setup", Body(Fixture.SetupPassword, "carles", Fixture.Password[..5]));
         await s.ExpectAsync(400, null, "POST", "/api/setup", Body(Fixture.SetupPassword, "carles", Fixture.SetupPassword));
         await s.ExpectAsync(403, new() { ["Sec-Fetch-Site"] = "cross-site" }, "POST", "/api/setup", good);
 
@@ -183,26 +189,26 @@ public class UserTests : Test
     {
         var (f, s) = await SiteAsync();
         var admin = await s.AdminAsync();
-        await s.ExpectAsync(200, admin, "POST", "/api/users", """{"username":" Ana ","password":"clave-de-ana-1","role":"operator"}""");
+        await s.ExpectAsync(200, admin, "POST", "/api/users", $$"""{"username":" Ana ","password":"{{first}}","role":"operator"}""");
         var list = await s.ExpectAsync(200, admin, "GET", "/api/users");
         Assert.InRange(list.IndexOf("\"admin\"", StringComparison.Ordinal), 0, list.IndexOf("\"username\":\"ana\"", StringComparison.Ordinal));
         Assert.DoesNotContain("argon2", list);
         Assert.Contains("\"lastLogin\":null", list);
-        var ana = await s.LoginAsync("ana", "clave-de-ana-1");
+        var ana = await s.LoginAsync("ana", first);
         var path = await UserPathAsync(f, "ana");
 
-        await s.ExpectAsync(400, admin, "POST", "/api/users", """{"username":"con espacio","password":"otra-clave-larga","role":"viewer"}""");
+        await s.ExpectAsync(400, admin, "POST", "/api/users", $$"""{"username":"con espacio","password":"{{shared}}","role":"viewer"}""");
         await s.ExpectAsync(400, admin, "PUT", path, """{"role":"root"}""");
         await s.ExpectAsync(400, admin, "PUT", path, """{"role":"viewer","password":"corta"}""");
         await s.ExpectAsync(400, admin, "PUT", path, $$"""{"role":"viewer","password":"{{new string('x', 257)}}"}""");
         Assert.Contains("\"operator\"", await s.ExpectAsync(200, ana, "GET", "/api/me")); // un cambio rechazado no se aplica
 
         // Al cambiarle la contraseña se cierran sus sesiones y la anterior deja de servir.
-        await s.ExpectAsync(200, admin, "PUT", path, """{"role":"operator","password":"clave-de-ana-2"}""");
+        await s.ExpectAsync(200, admin, "PUT", path, $$"""{"role":"operator","password":"{{second}}"}""");
         await s.ExpectAsync(401, ana, "GET", "/api/me");
-        await s.ExpectAsync(401, null, "POST", "/api/login", """{"username":"ana","password":"clave-de-ana-1"}""");
-        ana = await s.LoginAsync("ana", "clave-de-ana-2");
-        await s.ExpectAsync(400, ana, "PUT", "/api/me/password", """{"current":"clave-de-ana-2","new":"corta"}""");
+        await s.ExpectAsync(401, null, "POST", "/api/login", $$"""{"username":"ana","password":"{{first}}"}""");
+        ana = await s.LoginAsync("ana", second);
+        await s.ExpectAsync(400, ana, "PUT", "/api/me/password", $$"""{"current":"{{second}}","new":"corta"}""");
 
         await s.ExpectAsync(200, admin, "DELETE", path);
         await s.ExpectAsync(401, ana, "GET", "/api/me");

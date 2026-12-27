@@ -227,7 +227,7 @@ public sealed partial class Repository
             var auths = JsonSerializer.Deserialize(File.ReadAllBytes(config), RegistryJson.Default.DockerConfig)?.Auths;
             var saved = auths?.GetValueOrDefault(image.Host == "docker.io" ? "https://index.docker.io/v1/" : image.Host)?.Auth;
             var login = Encoding.UTF8.GetString(Convert.FromBase64String(saved ?? ""));
-            return login.IndexOf(':') > 0 ? login : null;
+            return login.Contains(':') && !login.StartsWith(':') ? login : null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or FormatException)
         {

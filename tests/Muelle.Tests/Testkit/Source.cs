@@ -42,7 +42,7 @@ public sealed class Source
         await GitAsync("commit", "-qm", "cambio");
     }
 
-    public Repo Repo() => new() { Id = "r1", Url = Dir, Branch = "main", HookSecret = "repo-secret", Token = "tok" };
+    public Repo Repo() => new() { Id = "r1", Url = Dir, Branch = "main", HookSecret = Fixture.HookSecret, Token = "tok" };
 
     /// <summary>Un cliente de Git que admite repositorios locales.</summary>
     public GitClient Client(string protocols = "file")

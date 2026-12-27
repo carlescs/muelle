@@ -20,7 +20,7 @@ public class HookTests : Test
     private static Dictionary<string, string> Signed(string body, string kind = "push", string contentType = AsJson) => new()
     {
         ["X-GitHub-Event"] = kind, ["Content-Type"] = contentType,
-        ["X-Hub-Signature-256"] = "sha256=" + Convert.ToHexStringLower(HMACSHA256.HashData("repo-secret"u8, Encoding.UTF8.GetBytes(body))),
+        ["X-Hub-Signature-256"] = "sha256=" + Convert.ToHexStringLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes(Fixture.HookSecret), Encoding.UTF8.GetBytes(body))),
     };
 
     /// <summary>Responde aunque el cuerpo no termine nunca: ni lo acumula ni espera a que acabe.</summary>

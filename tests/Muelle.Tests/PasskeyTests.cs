@@ -6,6 +6,11 @@ namespace Muelle.Tests;
 
 public class PasskeyTests : Test
 {
+    // Contraseñas de los demás usuarios.
+    private static readonly string first = Fixture.Secret("clave-de-ana-1"),
+        second = Fixture.Secret("clave-de-ana-2"),
+        third = Fixture.Secret("clave-de-ana-3");
+
     private const string Options = "/api/me/passkeys/options", Add = "/api/me/passkeys", Enter = "/api/login/passkey";
     private static readonly string good = $$"""{"current":"{{Fixture.Password}}"}""";
 
@@ -137,8 +142,8 @@ public class PasskeyTests : Test
         await SendAsync(admin, "x", new Device().Create(await ChallengeAsync(s))); // un reto de entrada no sirve para registrar
 
         // Ni el reto de un usuario para otro.
-        await s.ExpectAsync(200, admin, "POST", "/api/users", """{"username":"ana","password":"clave-de-ana-1","role":"viewer"}""");
-        var ana = await s.LoginAsync("ana", "clave-de-ana-1");
+        await s.ExpectAsync(200, admin, "POST", "/api/users", $$"""{"username":"ana","password":"{{first}}","role":"viewer"}""");
+        var ana = await s.LoginAsync("ana", first);
         await SendAsync(ana, "x", new Device().Create(await BeginAsync()));
         Assert.Equal("[]\n[]\n", await s.ExpectAsync(200, admin, "GET", Add) + await s.ExpectAsync(200, ana, "GET", Add));
     }
@@ -148,20 +153,20 @@ public class PasskeyTests : Test
     {
         var (f, s) = await SiteAsync();
         var admin = await s.AdminAsync();
-        await s.ExpectAsync(200, admin, "POST", "/api/users", """{"username":"ana","password":"clave-de-ana-1","role":"viewer"}""");
+        await s.ExpectAsync(200, admin, "POST", "/api/users", $$"""{"username":"ana","password":"{{first}}","role":"viewer"}""");
         var path = "/api/users/" + (await f.Db.QueryAsync("SELECT id FROM users WHERE username = 'ana'", r => r.GetInt64(0), Ct))[0];
-        var (ana, d) = (await s.LoginAsync("ana", "clave-de-ana-1"), new Device { Flags = 1 | 4 | 8 | 16 });
-        await RegisterAsync(s, ana, "clave-de-ana-1", "móvil", d);
+        var (ana, d) = (await s.LoginAsync("ana", first), new Device { Flags = 1 | 4 | 8 | 16 });
+        await RegisterAsync(s, ana, first, "móvil", d);
         async Task EnterAsync(Device x, int code) => await s.ExpectAsync(code, From(), "POST", Enter, x.Get(await ChallengeAsync(s)));
 
         await s.ExpectAsync(404, admin, "DELETE", Add + "/" + d.IdText); // no es suya
-        await s.ExpectAsync(200, ana, "PUT", "/api/me/password", """{"current":"clave-de-ana-1","new":"clave-de-ana-2"}""");
+        await s.ExpectAsync(200, ana, "PUT", "/api/me/password", $$"""{"current":"{{first}}","new":"{{second}}"}""");
         await EnterAsync(d, 200); // cambiar la propia contraseña no la retira
         await s.ExpectAsync(200, admin, "PUT", path, """{"role":"viewer","disabled":true}""");
         await EnterAsync(d, 401);
         await s.ExpectAsync(200, admin, "PUT", path, """{"role":"viewer"}""");
         await EnterAsync(d, 200);
-        await s.ExpectAsync(200, admin, "PUT", path, """{"role":"viewer","password":"clave-de-ana-3"}""");
+        await s.ExpectAsync(200, admin, "PUT", path, $$"""{"role":"viewer","password":"{{third}}"}""");
         await EnterAsync(d, 401);
 
         var mine = new Device();

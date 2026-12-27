@@ -12,9 +12,13 @@ namespace Muelle.Tests.Testkit;
 /// <summary>Un motor de despliegue listo para usar, con su base de datos y su repositorio de origen.</summary>
 public sealed class Fixture
 {
-    // Contraseñas de las pruebas, distintas en cada ejecución.
-    public static readonly string Password = "contraseña-" + AuthService.RandomHex(4); // del usuario admin
-    public static readonly string SetupPassword = "inicial-" + AuthService.RandomHex(4);
+    // Contraseñas y claves de las pruebas, distintas en cada ejecución.
+    public static readonly string Password = Secret("contraseña"); // del usuario admin
+    public static readonly string SetupPassword = Secret("inicial");
+    public static readonly string HookSecret = Secret("repo-secret"); // del repositorio r1
+
+    /// <summary>Una contraseña o clave válida y distinta en cada ejecución.</summary>
+    public static string Secret(string name) => name + "-" + AuthService.RandomHex(4);
 
     public required Test Test { get; init; }
     public required Source Source { get; init; }
