@@ -2,7 +2,7 @@ name: Imagen
 
 # Prueba y publica ghcr.io/<propietario>/muelle para amd64 y arm64:
 #   - push a main: latest y sha-<commit>
-#   - tag vX.Y.Z: X.Y.Z y X.Y
+#   - tag vX.Y.Z: X.Y.Z y X.Y, y crea la release de GitHub
 # En los pull requests solo se prueba y se construye.
 # Lydius analiza el código y la cobertura de las pruebas en main y en los pull requests.
 on:
@@ -143,3 +143,30 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # Solo cuando la imagen ya está publicada. Un tag con sufijo (v1.2.3-rc.1) crea una versión preliminar.
+  release:
+    name: Release de GitHub
+    needs: image
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # crear la release
+    steps:
+      - name: Crea la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          IMAGE: ghcr.io/${{ github.repository_owner }}/muelle
+        run: |
+          # Al repetir el workflow, o si la release se creó a mano, se conserva la que hay.
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "::notice title=Release sin cambios::La release $TAG ya existe."
+            exit 0
+          fi
+          options=()
+          if [[ "$TAG" == *-* ]]; then options+=(--prerelease); fi
+          gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes \
+            --notes "Imagen: \`$IMAGE:${TAG#v}\`" "${options[@]}"

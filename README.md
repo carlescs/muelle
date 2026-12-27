@@ -211,7 +211,7 @@ Con `MUELLE_BIND=127.0.0.1` en `.env`, el puerto 8085 deja de estar abierto en l
 
 ## Versiones
 
-Cada push a `main` publica `ghcr.io/carlescs/muelle:latest` y `:sha-<commit>`, para amd64 y arm64, si pasan las pruebas. Un tag `v1.2.3` publica además `:1.2.3` y `:1.2`. Elige cuál usar con `MUELLE_VERSION` en `.env`.
+Cada push a `main` publica `ghcr.io/carlescs/muelle:latest` y `:sha-<commit>`, para amd64 y arm64, si pasan las pruebas. Un tag `v1.2.3` publica `:1.2.3` y `:1.2` y, después, crea la *release* de GitHub con las notas generadas a partir de los pull requests. Si el tag lleva sufijo (`v1.2.3-rc.1`), se marca como versión preliminar y no se publica `:1.2`. Elige cuál usar con `MUELLE_VERSION` en `.env`.
 
 ## Estructura
 
