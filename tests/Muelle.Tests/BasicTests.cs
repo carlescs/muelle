@@ -131,8 +131,17 @@ public class BasicTests : Test
         using var file = File.OpenRead("/etc/passwd");
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        var all = await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => c.CaptureAsync("sh", ["-c", "ls -l /proc/$$/fd"], [], Ct)));
-        foreach (var res in all) Assert.Equal(["0", "1", "2"], res.Text.Split('\n').Where(l => l.Contains(" -> ")).Select(l => l.Split(" -> ")[0].Split(' ')[^1]));
+        string[] opened = [file.Name, new FileInfo($"/proc/self/fd/{listener.Server.Handle}").LinkTarget!];
+        // Las dos salidas de cada uno y después todo lo que tiene abierto.
+        var all = await Task.WhenAll(Enumerable.Range(0, 20).Select(async _ =>
+            (await c.CaptureAsync("sh", ["-c", "readlink /proc/$$/fd/1 /proc/$$/fd/2; for f in /proc/$$/fd/*; do readlink $f; done"], [], Ct)).Text.Split('\n', StringSplitOptions.RemoveEmptyEntries)));
+        foreach (var files in all)
+        {
+            // Quien ejecuta las pruebas puede dejar abiertos otros ficheros: esos sí se heredan.
+            var others = all.Where(x => x != files).SelectMany(x => x[..2]);
+            Assert.True(files.Length >= 5);
+            Assert.Empty(files.Intersect(others.Concat(opened)));
+        }
     }
 
     [Fact]
