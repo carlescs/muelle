@@ -1,10 +1,14 @@
 version: 2
 updates:
-  - package-ecosystem: gomod
+  - package-ecosystem: nuget
     directory: /
     schedule: {interval: weekly}
     # Cambia lo que lleva la imagen: con «fix» se publica una versión.
     commit-message: {prefix: fix, include: scope}
+  # La versión del SDK de global.json.
+  - package-ecosystem: dotnet-sdk
+    directory: /
+    schedule: {interval: weekly}
   # Tras actualizar Tailwind hay que regenerar el CSS (npm run build en web/).
   - package-ecosystem: npm
     directory: /web

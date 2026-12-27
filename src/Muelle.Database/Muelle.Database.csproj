@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="Npgsql" />
+    <ProjectReference Include="../Muelle.Common/Muelle.Common.csproj" />
+  </ItemGroup>
+</Project>

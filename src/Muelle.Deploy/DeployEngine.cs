@@ -1,0 +1,362 @@
+using Muelle.Command;
+using Muelle.Common;
+using Muelle.Docker;
+using Muelle.Git;
+using Muelle.Model;
+using Muelle.Store;
+
+namespace Muelle.Deploy;
+
+/// <summary>
+/// Lleva un stack desde un commit hasta sus contenedores en marcha: ejecuta los despliegues y vigila
+/// los repositorios.
+/// </summary>
+public sealed partial class DeployEngine(StateStore store, GitClient git, DockerClient docker)
+{
+    private readonly Signal wake = new();
+    private readonly SemaphoreSlim checking = new(1);
+
+    public StateStore Store => store;
+    public GitClient Git => git;
+    public DockerClient Docker => docker;
+
+    /// <summary>Espera máxima a que los contenedores estén sanos.</summary>
+    public TimeSpan HealthTimeout { get; set; } = TimeSpan.FromMinutes(3);
+
+    /// <summary>Tiempo que deben seguir así.</summary>
+    internal TimeSpan Stable { get; set; } = TimeSpan.FromSeconds(5);
+
+    internal TimeSpan DeployTimeout { get; set; } = TimeSpan.FromMinutes(30);
+
+    /// <summary>Pone un despliegue en la cola y devuelve su número.</summary>
+    public async Task<int> EnqueueAsync(Deployment request)
+    {
+        var id = 0;
+        await store.UpdateAsync(st =>
+        {
+            if (st.Stack(request.Stack) == null) throw UserError.NotFound();
+            var d = request.Clone();
+            if (d.RollbackOf != 0)
+            {
+                if (st.Deployment(d.RollbackOf) is not { Status: Status.Success } target || target.Stack != d.Stack)
+                    throw UserError.Invalid("Solo se puede volver a un despliegue correcto de este stack");
+                (d.Trigger, d.Tag) = ("rollback", target.Tag);
+            }
+            id = st.Enqueue(d).Id;
+        });
+        wake.Set();
+        return id;
+    }
+
+    /// <summary>Interrumpe un UpdateAsync que no tiene nada que cambiar.</summary>
+    private sealed class NothingException : Exception;
+
+    /// <summary>
+    /// Ejecuta los despliegues de uno en uno: un NAS no gana nada haciéndolos en paralelo.
+    /// </summary>
+    public async Task WorkAsync(CancellationToken ct)
+    {
+        try
+        {
+            while (true)
+            {
+                if (await NextAsync() is not { } next)
+                {
+                    await wake.WaitAsync(TimeSpan.FromSeconds(30), ct);
+                    continue;
+                }
+                await ExecuteAsync(next, ct);
+                ct.ThrowIfCancellationRequested(); // queda en "running" y al arrancar se marcará como interrumpido
+                await SaveResultAsync(next, ct);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+    }
+
+    /// <summary>Marca como en marcha el primer despliegue en cola y lo devuelve; null si no hay.</summary>
+    private async Task<Deployment?> NextAsync()
+    {
+        Deployment? next = null;
+        try
+        {
+            await store.UpdateAsync(st =>
+            {
+                var d = st.Deployments.Find(d => d.Status == Status.Queued) ?? throw new NothingException();
+                (d.Status, d.Started) = (Status.Running, DateTime.UtcNow);
+                next = d.Clone();
+            });
+            return next;
+        }
+        catch (NothingException)
+        {
+            return null;
+        }
+        catch (Exception e)
+        {
+            Log.Print("no se puede guardar el estado: " + e.Message);
+            return null;
+        }
+    }
+
+    /// <summary>Insiste hasta guardar el resultado: el despliegue ya está hecho.</summary>
+    private async Task SaveResultAsync(Deployment result, CancellationToken ct)
+    {
+        while (true)
+        {
+            try
+            {
+                await store.UpdateAsync(st =>
+                {
+                    var i = st.Deployments.FindIndex(d => d.Id == result.Id);
+                    if (i >= 0) st.Deployments[i] = result.Clone();
+                });
+                return;
+            }
+            catch (Exception e)
+            {
+                Log.Print($"resultado de #{result.Id}: {e.Message}; se reintenta");
+            }
+            await Task.Delay(TimeSpan.FromSeconds(5), ct);
+        }
+    }
+
+    private async Task ExecuteAsync(Deployment d, CancellationToken ct)
+    {
+        Output? log = null;
+        try
+        {
+            await using var file = new FileStream(store.LogPath(d.Id), new FileStreamOptions
+            {
+                Mode = FileMode.Create, Access = FileAccess.Write, Share = FileShare.ReadWrite, BufferSize = 0,
+                UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
+            });
+            log = new Output(file);
+            string? error = null;
+            try
+            {
+                await DeployWithTimeoutAsync(d, log, ct);
+            }
+            catch (Exception e)
+            {
+                error = e.Message;
+            }
+            Finish(d, error);
+            log.Write(error != null ? $"\nERROR: {error}\n" : $"\nDesplegado en {Durations.Format(d.Finished!.Value - d.Started!.Value)}\n");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Sin registro no se empieza; si ya se había terminado, el resultado no cambia.
+            if (d.Finished == null) Finish(d, e.Message);
+        }
+        Log.Print($"despliegue #{d.Id} de {d.Stack} ({d.Trigger}): {d.Status.ToString().ToLowerInvariant()} {d.Error}");
+    }
+
+    private static void Finish(Deployment d, string? error)
+    {
+        d.Finished = DateTime.UtcNow;
+        (d.Status, d.Error) = error == null ? (Status.Success, "") : (Status.Failed, error);
+    }
+
+    /// <summary>Despliega con un plazo y avisa de lo que se va registrando.</summary>
+    private async Task DeployWithTimeoutAsync(Deployment d, Output log, CancellationToken ct)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(DeployTimeout);
+        var following = FollowLogAsync(log, d.Id, limit.Token);
+        try
+        {
+            await DeployAsync(d, log, limit.Token);
+        }
+        catch (OperationCanceledException) when (limit.IsCancellationRequested)
+        {
+            throw new Failure("el despliegue superó el tiempo máximo");
+        }
+        finally
+        {
+            await limit.CancelAsync();
+            await following;
+        }
+    }
+
+    private async Task DeployAsync(Deployment d, Output log, CancellationToken ct)
+    {
+        var st = store.Snapshot();
+        var s = st.Stack(d.Stack) ?? throw new Failure("el stack ya no existe");
+        var repo = st.Repo(s.RepoId)!;
+        Deployment? target = null;
+        if (d.RollbackOf != 0)
+        {
+            target = st.Deployment(d.RollbackOf) ?? throw new Failure($"el despliegue #{d.RollbackOf} ya no está en el historial");
+            d.Commit = target.Commit;
+        }
+        else if (d.Tag == "")
+        {
+            d.Tag = st.LastSuccess(s.Name)?.Tag ?? "";
+        }
+
+        log.WriteLine($"Repositorio {repo.Url} ({repo.Branch})");
+        var commit = await git.FetchAsync(repo, d.Commit, ct);
+        d.Commit = commit;
+        d.Message = await git.SubjectAsync(repo, commit, ct);
+        d.Tree = await git.TreeAsync(repo, commit, s.File, ct);
+        log.WriteLine($"Commit {GitClient.Short(commit)}  {d.Message}");
+        if (target == null) await SeenAsync(s.Name, d.Tree);
+
+        var dir = Path.Combine(store.Dir, "stacks", s.Name);
+        await git.CheckoutAsync(repo, commit, dir, s, ct);
+        var c = new Compose(docker, s.Name, Path.Combine(dir, s.File), log) { Env = ComposeEnv(s, d.Tag) };
+        if (d.Tag != "") log.WriteLine($"{s.TagVar}={d.Tag}");
+        await c.RunAsync(ct, "config", "--quiet");
+        if (target == null) await c.PullAsync(ct);
+        else foreach (var (service, image) in target.Images) log.WriteLine($"{service} -> {image}");
+
+        (c, var cfg) = await OverrideAsync(c, s, repo, commit, dir, target?.Images ?? [], ct);
+        var build = target == null;
+        if (cfg.Rolling().Count > 0)
+        {
+            if (build)
+            {
+                // Hay que construir antes, para saber qué servicios cambian.
+                if (cfg.Builds) await c.RunAsync(ct, "build");
+                build = false;
+            }
+            await RollAsync(c, cfg, ct);
+        }
+        await c.RunAsync(ct, "up", "-d", "--remove-orphans", build ? "--build" : "--no-build");
+        log.WriteLine("\nComprobando contenedores...");
+        await docker.WaitHealthyAsync(s.Name, HealthTimeout, Stable, ct);
+        d.Images = await docker.PinnedAsync(s.Name, cfg, d.Id, ct);
+        HashSet<string> used = [.. d.Images.Values, .. store.Snapshot().Deployments.SelectMany(x => x.Images.Values)];
+        await docker.CleanLocalAsync(s.Name, used, ct);
+    }
+
+    /// <summary>Apunta que este commit ya se está desplegando: el sondeo no debe volver a lanzarlo.</summary>
+    private async Task SeenAsync(string stack, string tree)
+    {
+        try
+        {
+            await store.UpdateAsync(st =>
+            {
+                if (st.Stack(stack) is { } s) s.HeadTree = tree;
+            });
+        }
+        catch (Failure e)
+        {
+            Log.Print($"guardando el commit de {stack}: {e.Message}"); // a lo sumo, se despliega dos veces
+        }
+    }
+
+    /// <summary>
+    /// Borra las variables que Muelle escribió en disco para un stack ya quitado y su copia de
+    /// simulación. Los demás ficheros se quedan: los contenedores pueden usarlos.
+    /// </summary>
+    public void Forget(Stack s)
+    {
+        var check = Path.Combine(store.Dir, "check", s.Name);
+        if (Directory.Exists(check)) Directory.Delete(check, recursive: true);
+        File.Delete(check + ".index");
+        File.Delete(check + ".override.yaml");
+        GitClient.ForgetEnv(Path.Combine(store.Dir, "stacks", s.Name), s);
+    }
+
+    /// <summary>
+    /// Ofrece MUELLE_STACK_DIR, la carpeta del stack mantenida desde Git, para montar ficheros del
+    /// repositorio con ruta absoluta, y el tag enviado por CI.
+    /// </summary>
+    private Dictionary<string, string> ComposeEnv(Stack s, string tag)
+    {
+        var env = new Dictionary<string, string> { ["MUELLE_STACK_DIR"] = Path.GetDirectoryName(Path.Combine(store.Dir, "stacks", s.Name, s.File))! };
+        if (tag != "") env[s.TagVar] = tag;
+        return env;
+    }
+
+    /// <summary>
+    /// Valida el stack y simula `up` en una carpeta aparte, sin tocar los contenedores.
+    /// </summary>
+    public async Task PreviewAsync(string name, Output log, CancellationToken ct)
+    {
+        var st = store.Snapshot();
+        var s = st.Stack(name) ?? throw UserError.NotFound();
+        var repo = st.Repo(s.RepoId)!;
+        var commit = await git.FetchAsync(repo, "", ct);
+        log.WriteLine($"Commit {GitClient.Short(commit)}  {await git.SubjectAsync(repo, commit, ct)}");
+        var dir = Path.Combine(store.Dir, "check", name);
+        await git.CheckoutAsync(repo, commit, dir, s, ct);
+        var c = new Compose(docker, name, Path.Combine(dir, s.File), log) { Env = ComposeEnv(s, st.LastSuccess(name)?.Tag ?? "") };
+        await c.RunAsync(ct, "config", "--quiet");
+        (c, var cfg) = await OverrideAsync(c, s, repo, commit, dir, [], ct);
+        if (cfg.Rolling() is { Count: > 0 } names) log.WriteLine("Al desplegar, si cambian, se sustituyen sin corte: " + string.Join(", ", names));
+        await c.RunAsync(ct, "--dry-run", "up", "-d", "--remove-orphans");
+    }
+
+    /// <summary>Compara cada stack con el último commit y encola los que han cambiado.</summary>
+    public async Task CheckRepoAsync(string id, CancellationToken ct)
+    {
+        await checking.WaitAsync(ct);
+        try
+        {
+            var st = store.Snapshot();
+            var repo = st.Repo(id) ?? throw UserError.NotFound();
+            var trees = new Dictionary<string, string>();
+            var head = "";
+            Exception? problem = null;
+            try
+            {
+                head = await git.RemoteHeadAsync(repo, ct);
+                if (head != repo.Head)
+                {
+                    head = await git.FetchAsync(repo, "", ct);
+                    foreach (var s in st.Stacks.Where(s => s.RepoId == id)) trees[s.Name] = await git.TreeAsync(repo, head, s.File, ct);
+                }
+            }
+            catch (Exception e) when (!ct.IsCancellationRequested)
+            {
+                problem = e;
+            }
+            await store.UpdateAsync(st =>
+            {
+                var r = st.Repo(id) ?? throw UserError.NotFound();
+                (r.LastCheck, r.LastError) = (DateTime.UtcNow, problem?.Message ?? "");
+                if (problem != null) return;
+                r.Head = head;
+                foreach (var (name, tree) in trees)
+                {
+                    if (st.Stack(name) is not { } s || s.HeadTree == tree) continue;
+                    var known = s.HeadTree != "";
+                    s.HeadTree = tree;
+                    if (known && tree != "" && s.AutoDeploy) st.Enqueue(new() { Stack = name, Trigger = "git" });
+                }
+            });
+            wake.Set();
+            if (problem != null) throw new Failure(problem.Message, problem);
+        }
+        finally
+        {
+            checking.Release();
+        }
+    }
+
+    /// <summary>Comprueba todos los repositorios cada cierto tiempo.</summary>
+    public async Task PollAsync(TimeSpan every, CancellationToken ct)
+    {
+        try
+        {
+            while (true)
+            {
+                foreach (var r in store.Snapshot().Repos)
+                {
+                    try
+                    {
+                        await CheckRepoAsync(r.Id, ct);
+                    }
+                    catch (Exception e) when (!ct.IsCancellationRequested)
+                    {
+                        Log.Print($"comprobando {r.Url}: {e.Message}");
+                    }
+                }
+                await Task.Delay(every, ct);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+    }
+}

@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <EmbeddedResource Include="migrations/*.sql" LogicalName="%(Filename)%(Extension)" />
+    <ProjectReference Include="../Muelle.Model/Muelle.Model.csproj" />
+    <ProjectReference Include="../Muelle.Events/Muelle.Events.csproj" />
+    <ProjectReference Include="../Muelle.Database/Muelle.Database.csproj" />
+  </ItemGroup>
+</Project>

@@ -2,8 +2,8 @@
   "name": "muelle-web",
   "private": true,
   "scripts": {
-    "build": "tailwindcss -i style.css -o ../internal/server/static/style.css --minify",
-    "watch": "tailwindcss -i style.css -o ../internal/server/static/style.css --watch"
+    "build": "tailwindcss -i style.css -o ../src/Muelle.Server/static/style.css --minify",
+    "watch": "tailwindcss -i style.css -o ../src/Muelle.Server/static/style.css --watch"
   },
   "devDependencies": {
     "@tailwindcss/cli": "4.3.5",

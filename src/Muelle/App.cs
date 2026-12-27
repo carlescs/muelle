@@ -1,0 +1,94 @@
+using Muelle.Auth;
+using Muelle.Command;
+using Muelle.Common;
+using Muelle.Database;
+using Muelle.Deploy;
+using Muelle.Docker;
+using Muelle.Git;
+using Muelle.Server;
+using Muelle.Store;
+using Muelle.Updates;
+
+namespace Muelle;
+
+/// <summary>
+/// Muelle entero: lo configura con las variables de entorno que lee environment y conecta sus partes.
+/// </summary>
+internal sealed class App(Func<string, string?> environment, TextWriter output)
+{
+    private const int UIPort = 8080, HooksPort = 8081;
+
+    /// <summary>Lo que recibirán los programas como PATH; null para el del proceso.</summary>
+    internal string? SearchPath { get; init; }
+
+    private string Setting(string name, string fallback) => environment(name) is { Length: > 0 } value ? value : fallback;
+
+    private TimeSpan Interval(string name, string fallback, TimeSpan min, string help) =>
+        Durations.TryParse(Setting(name, fallback), out var every) && every >= min ? every
+            : throw new Failure($"{name} debe ser una duración de al menos {help}");
+
+    public Task RunAsync(string[] args, CancellationToken stop) => args switch
+    {
+        [] => ServeAsync(stop),
+        ["healthcheck"] => HealthcheckAsync(stop),
+        ["reset-password", var username] => ResetPasswordAsync(username, stop),
+        _ => throw new Failure("uso: muelle [healthcheck | reset-password <usuario>]"),
+    };
+
+    private static async Task HealthcheckAsync(CancellationToken ct)
+    {
+        using var client = new HttpClient(new SocketsHttpHandler { UseProxy = false });
+        using var res = await client.GetAsync($"http://127.0.0.1:{UIPort}/healthz", ct);
+        if (!res.IsSuccessStatusCode) throw new Failure($"{(int)res.StatusCode} {res.ReasonPhrase}");
+    }
+
+    private async Task ResetPasswordAsync(string username, CancellationToken ct)
+    {
+        await using var db = await Db.ConnectAsync(environment, ct);
+        var password = await new AuthService(db).ResetAsync(username, ct);
+        await output.WriteLineAsync($"Nueva contraseña de {username}: {password}");
+    }
+
+    private async Task ServeAsync(CancellationToken stop)
+    {
+        var every = Interval("MUELLE_POLL_INTERVAL", "2m", TimeSpan.FromSeconds(10), "10s, por ejemplo 2m");
+        var updatesEvery = Interval("MUELLE_UPDATE_INTERVAL", "6h", TimeSpan.FromMinutes(15), "15m, por ejemplo 6h");
+        var dir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Setting("MUELLE_DATA_DIR", "/volume1/docker/muelle")));
+
+        await using var db = await Db.ConnectAsync(environment, stop);
+        var store = await StateStore.OpenAsync(dir, db, stop);
+        var users = new AuthService(db);
+        await users.PrepareSetupAsync(Setting("MUELLE_PASSWORD", ""), stop);
+        var commands = new Commands(dir, SearchPath);
+        var docker = new DockerClient(dir, commands);
+        var engine = new DeployEngine(store, new GitClient(dir, "http:https", commands), docker);
+        var updates = new UpdateChecker(store, docker, Setting("MUELLE_GITHUB_TOKEN", ""));
+
+        // También se apaga todo si falla una parte.
+        using var ending = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        var server = new HttpServer(engine, users, updates, ending.Token) { Warning = await docker.MountWarningAsync(stop) };
+        if (server.Warning != "") Log.Print("AVISO: " + server.Warning);
+
+        // Dos puertos: el de webhooks se puede publicar en internet sin exponer la interfaz.
+        await using var ui = server.UI(UIPort, blockPeers: Setting("MUELLE_BLOCK_CONTAINERS", "") == "true");
+        await using var hooks = server.Hooks(HooksPort);
+        await ui.StartAsync(stop);
+        await hooks.StartAsync(stop);
+        Log.Print($"Muelle listo: interfaz en :{UIPort}, webhooks en :{HooksPort}, datos en {dir}");
+
+        List<Task> work =
+        [
+            engine.WorkAsync(ending.Token), engine.PollAsync(every, ending.Token),
+            engine.WatchContainersAsync(ending.Token), updates.RunAsync(updatesEvery, ending.Token),
+        ];
+        try
+        {
+            await await Task.WhenAny(work); // solo terminan al apagar o por un error inesperado
+        }
+        finally
+        {
+            await ending.CancelAsync();
+            await Task.WhenAll([ui.StopAsync(CancellationToken.None), hooks.StopAsync(CancellationToken.None), .. work]);
+        }
+    }
+}

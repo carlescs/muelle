@@ -1,0 +1,21 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Muelle.Auth/Muelle.Auth.csproj" />
+    <Project Path="src/Muelle.Command/Muelle.Command.csproj" />
+    <Project Path="src/Muelle.Common/Muelle.Common.csproj" />
+    <Project Path="src/Muelle.Database/Muelle.Database.csproj" />
+    <Project Path="src/Muelle.Deploy/Muelle.Deploy.csproj" />
+    <Project Path="src/Muelle.Docker/Muelle.Docker.csproj" />
+    <Project Path="src/Muelle.Events/Muelle.Events.csproj" />
+    <Project Path="src/Muelle.Git/Muelle.Git.csproj" />
+    <Project Path="src/Muelle.Model/Muelle.Model.csproj" />
+    <Project Path="src/Muelle.Registry/Muelle.Registry.csproj" />
+    <Project Path="src/Muelle.Server/Muelle.Server.csproj" />
+    <Project Path="src/Muelle.Store/Muelle.Store.csproj" />
+    <Project Path="src/Muelle.Updates/Muelle.Updates.csproj" />
+    <Project Path="src/Muelle/Muelle.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Muelle.Tests/Muelle.Tests.csproj" />
+  </Folder>
+</Solution>

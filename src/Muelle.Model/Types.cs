@@ -1,0 +1,80 @@
+using System.Text.Json.Serialization;
+
+namespace Muelle.Model;
+
+[JsonConverter(typeof(StatusConverter))]
+public enum Status
+{
+    Queued,
+    Running,
+    Success,
+    Failed,
+    /// <summary>Otro despliegue más nuevo ocupó su lugar en la cola.</summary>
+    Superseded,
+    /// <summary>Muelle se reinició a mitad.</summary>
+    Interrupted,
+}
+
+/// <summary>Un repositorio Git con uno o más stacks.</summary>
+public sealed class Repo
+{
+    public string Id { get; set; } = "";
+    public string Url { get; set; } = "";
+    public string Branch { get; set; } = "";
+    public string Token { get; set; } = "";
+    public string HookSecret { get; set; } = "";
+    public string Head { get; set; } = "";
+    public DateTime LastCheck { get; set; }
+    public string LastError { get; set; } = "";
+
+    public Repo Clone() => (Repo)MemberwiseClone();
+}
+
+/// <summary>
+/// Un fichero compose dentro de un repositorio. Name es también el nombre de proyecto de Docker Compose.
+/// </summary>
+public sealed class Stack
+{
+    public string Name { get; set; } = "";
+    public string RepoId { get; set; } = "";
+    public string File { get; set; } = "";
+    /// <summary>Se añade al .env del repositorio y tiene prioridad.</summary>
+    public string Env { get; set; } = "";
+    /// <summary>Variable que recibe el tag enviado por CI.</summary>
+    public string TagVar { get; set; } = "";
+    public bool AutoDeploy { get; set; }
+    public string HookSecret { get; set; } = "";
+    /// <summary>Hash de la carpeta en el último commit visto.</summary>
+    public string HeadTree { get; set; } = "";
+
+    public Stack Clone() => (Stack)MemberwiseClone();
+}
+
+public sealed class Deployment
+{
+    public int Id { get; set; }
+    public string Stack { get; set; } = "";
+    public Status Status { get; set; }
+    /// <summary>manual, git, ci o rollback.</summary>
+    public string Trigger { get; set; } = "";
+    /// <summary>Quién lo lanzó desde la web.</summary>
+    public string User { get; set; } = "";
+    public string Commit { get; set; } = "";
+    public string Message { get; set; } = "";
+    public string Tree { get; set; } = "";
+    public string Tag { get; set; } = "";
+    public int RollbackOf { get; set; }
+    /// <summary>Servicio -> imagen exacta. Se sustituye entero, no se modifica.</summary>
+    public Dictionary<string, string> Images { get; set => field = value ?? []; } = [];
+    public string Error { get; set; } = "";
+    public DateTime Created { get; set; }
+    public DateTime? Started { get; set; }
+    public DateTime? Finished { get; set; }
+
+    public Deployment Clone()
+    {
+        var d = (Deployment)MemberwiseClone();
+        d.Images = new(Images);
+        return d;
+    }
+}
