@@ -78,15 +78,27 @@ public class BasicTests : Test
         Assert.Equal(want, $"{s.Host}|{s.Port}|{s.Database}|{s.Username}|{s.Password}|{s.SslMode}");
     }
 
+    /// <summary>La contraseña va entre before y after.</summary>
     [Theory]
-    [InlineData("postgres://u:CLAVE@:x/")]
-    [InlineData("password=CLAVE port=x")]
-    [InlineData("password='CLAVE")]
-    public void HidesPasswordsOfInvalidConnections(string text)
+    [InlineData("postgres://u:", "@:x/")]
+    [InlineData("password=", " port=x")]
+    [InlineData("password='", "")]
+    public void HidesPasswordsOfInvalidConnections(string before, string after)
     {
         var password = Fixture.Secret("secreta");
-        var e = Assert.Throws<Failure>(() => ConnectionSettings.Parse(text.Replace("CLAVE", password), _ => null));
+        var e = Assert.Throws<Failure>(() => ConnectionSettings.Parse(before + password + after, _ => null));
         Assert.DoesNotContain(password, e.ToString());
+    }
+
+    [Fact]
+    public void ReadsConnectionOptions()
+    {
+        var password = Fixture.Secret("secreta");
+        var s = ConnectionSettings.Parse($"sslrootcert=/ca sslcert=/cert sslkey=/key sslpassword={password} passfile=/pass connect_timeout=7 " +
+            @"application_name='mi muelle' target_session_attrs=primary pool_max_conns=5 pool_min_conns=2 lock_timeout=9 DateStyle='ISO, DMY'", _ => null);
+        Assert.Equal(("/ca", "/cert", "/key", password, "/pass"), (s.RootCertificate, s.SslCertificate, s.SslKey, s.SslPassword, s.Passfile));
+        Assert.Equal((7, "mi muelle", "primary", 5, 2), (s.Timeout, s.ApplicationName, s.TargetSessionAttributes, s.MaxPoolSize, s.MinPoolSize));
+        Assert.Equal(@"-c lock_timeout=9 -c DateStyle=ISO,\ DMY", s.Options);
     }
 
     // ---- Programas externos ----
