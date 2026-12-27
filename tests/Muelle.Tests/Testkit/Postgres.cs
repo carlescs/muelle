@@ -17,7 +17,7 @@ public sealed class Postgres : IAsyncDisposable
         if (Environment.GetEnvironmentVariable("MUELLE_TEST_DATABASE_URL") is { Length: > 0 } url) return url;
         var (code, id) = await Test.ExecAsync("docker", "run", "-d", "--rm", "-e", "POSTGRES_PASSWORD=test", "-p", "127.0.0.1::5432", "postgres:18-alpine");
         if (code != 0) throw new InvalidOperationException("hace falta Docker o MUELLE_TEST_DATABASE_URL: " + id);
-        container = id.Trim().Split('\n')[^1];
+        container = id.Split('\n')[0]; // detrás van los mensajes de descarga de la imagen
         var (_, port) = await Test.ExecAsync("docker", "port", container, "5432");
         return $"postgres://postgres:test@{port.Trim()}/postgres?sslmode=disable";
     });
