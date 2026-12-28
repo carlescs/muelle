@@ -1,5 +1,4 @@
 using Microsoft.AspNetCore.Http;
-using Muelle.Auth;
 using Muelle.Common;
 using Muelle.Model;
 using Muelle.Registry;
@@ -16,7 +15,7 @@ public sealed partial class HttpServer
     private RegistryView RegistryNow() => new(registry.User(GitHubRegistry));
 
     /// <summary>Inicia sesión en el registro de GitHub. Solo guarda las credenciales si las acepta.</summary>
-    private async Task<object?> RegistryLogInAsync(HttpContext c, User user)
+    private async Task<object?> RegistryLogInAsync(HttpContext c)
     {
         var input = await c.JsonAsync(ServerJson.Default.RegistryInput);
         if (input.Username == "" || input.Token == "") throw UserError.Invalid("Escribe el usuario y el token");
@@ -32,7 +31,7 @@ public sealed partial class HttpServer
         return RegistryNow();
     }
 
-    private Task<object?> RegistryLogOutAsync(HttpContext c, User user)
+    private RegistryView RegistryLogOut()
     {
         try
         {
@@ -42,6 +41,6 @@ public sealed partial class HttpServer
         {
             throw UserError.Invalid("No se ha podido cerrar la sesión: " + e.Message);
         }
-        return Task.FromResult<object?>(RegistryNow());
+        return RegistryNow();
     }
 }
