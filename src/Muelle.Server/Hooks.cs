@@ -43,7 +43,7 @@ public sealed partial class HttpServer
     private async Task<object?> HookGitHubAsync(HttpContext c)
     {
         if (store.Snapshot().Repo(c.Route("id")) is not { HookSecret: not "" } repo) throw HookDenied();
-        if (!pushSlots.Wait(0)) throw new UserError(ErrorKind.TooManyRequests, "Demasiados webhooks a la vez");
+        if (!await pushSlots.WaitAsync(0)) throw new UserError(ErrorKind.TooManyRequests, "Demasiados webhooks a la vez");
         try
         {
             var body = await HookBodyAsync(c, MaxPush);

@@ -34,7 +34,7 @@ public sealed class TelemetryExporter(StateStore store) : IAsyncDisposable
             var old = pipeline;
             pipeline = next.Enabled ? new(next) : null;
             applied = next;
-            _ = old?.StopAsync(); // si el anterior no responde, no hay que esperarlo
+            _ = old?.DisposeAsync().AsTask(); // si el anterior no responde, no hay que esperarlo
         }
     }
 
@@ -49,13 +49,16 @@ public sealed class TelemetryExporter(StateStore store) : IAsyncDisposable
         if (last == null) return;
         try
         {
-            await last.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+            await last.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));
         }
-        catch (TimeoutException) { }
+        catch (TimeoutException)
+        {
+            // El colector no responde: lo pendiente se pierde.
+        }
     }
 
     /// <summary>Lo que hay en marcha con una configuración.</summary>
-    private sealed class Pipeline
+    private sealed class Pipeline : IAsyncDisposable
     {
         private readonly TracerProvider traces;
         private readonly MeterProvider metrics;
@@ -87,7 +90,7 @@ public sealed class TelemetryExporter(StateStore store) : IAsyncDisposable
             log.Log(problem ? LogLevel.Warning : LogLevel.Information, default, message, null, static (text, _) => text);
 
         /// <summary>Envía lo pendiente y cierra. Con el colector caído tarda unos segundos.</summary>
-        public async Task StopAsync()
+        public async ValueTask DisposeAsync()
         {
             Log.Written -= Write;
             Collector.Stop();

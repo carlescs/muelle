@@ -165,7 +165,7 @@ public class AppTests : Test
         public override async ValueTask DisposeAsync()
         {
             await stop.CancelAsync();
-            await ((Task)run).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            await run.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             stop.Dispose();
         }
     }

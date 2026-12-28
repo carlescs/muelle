@@ -334,13 +334,7 @@ public sealed partial class DeployEngine(StateStore store, GitClient git, Docker
                 (r.LastCheck, r.LastError) = (DateTime.UtcNow, problem?.Message ?? "");
                 if (problem != null) return;
                 r.Head = head;
-                foreach (var (name, tree) in trees)
-                {
-                    if (st.Stack(name) is not { } s || s.HeadTree == tree) continue;
-                    var known = s.HeadTree != "";
-                    s.HeadTree = tree;
-                    if (known && tree != "" && s.AutoDeploy) st.Enqueue(new() { Stack = name, Trigger = "git" });
-                }
+                EnqueueChanged(st, trees);
             });
             wake.Set();
             if (problem != null) throw new Failure(problem.Message, problem);
@@ -348,6 +342,18 @@ public sealed partial class DeployEngine(StateStore store, GitClient git, Docker
         finally
         {
             checking.Release();
+        }
+    }
+
+    /// <summary>Apunta el árbol de cada stack y encola los que han cambiado.</summary>
+    private static void EnqueueChanged(State st, Dictionary<string, string> trees)
+    {
+        foreach (var (name, tree) in trees)
+        {
+            if (st.Stack(name) is not { } s || s.HeadTree == tree) continue;
+            var known = s.HeadTree != "";
+            s.HeadTree = tree;
+            if (known && tree != "" && s.AutoDeploy) st.Enqueue(new() { Stack = name, Trigger = "git" });
         }
     }
 

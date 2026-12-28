@@ -43,7 +43,10 @@ public class HookTests : Test
         {
             for (; !reading.IsCompleted && sent < 64 << 20; sent += 0x10000) await stream.WriteAsync(chunk, Ct);
         }
-        catch (IOException) { } // cierra la conexión después de responder
+        catch (IOException)
+        {
+            // Cierra la conexión después de responder.
+        }
         await reading.WaitAsync(TimeSpan.FromSeconds(10), Ct);
         Assert.Equal("HTTP/1.1 " + code, Encoding.ASCII.GetString(answer));
         Assert.True(sent < 64 << 20);
