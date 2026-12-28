@@ -12,6 +12,7 @@ using Muelle.Docker;
 using Muelle.Git;
 using Muelle.Model;
 using Muelle.Store;
+using Muelle.Telemetry;
 using Muelle.Updates;
 
 namespace Muelle.Server;
@@ -20,7 +21,7 @@ namespace Muelle.Server;
 /// Ofrece la interfaz web, su API y los webhooks. stopping se cancela al apagar Muelle: cierra las
 /// conexiones que siguen abiertas y detiene las comprobaciones que un webhook dejó en marcha.
 /// </summary>
-public sealed partial class HttpServer(DeployEngine engine, AuthService users, UpdateChecker updates, CancellationToken stopping)
+public sealed partial class HttpServer(DeployEngine engine, AuthService users, UpdateChecker updates, TelemetryExporter telemetry, CancellationToken stopping)
 {
     private readonly StateStore store = engine.Store;
     private readonly GitClient git = engine.Git;
@@ -84,7 +85,7 @@ public sealed partial class HttpServer(DeployEngine engine, AuthService users, U
         catch (Exception e)
         {
             if (c.RequestAborted.IsCancellationRequested) return; // ya no hay a quién responder
-            Log.Print($"{c.Request.Method} {c.Request.Path}: {e.Message}");
+            Log.Warn($"{c.Request.Method} {c.Request.Path}: {e.Message}");
             c.Response.StatusCode = StatusCodes.Status500InternalServerError;
             value = new Problem("Error interno: consulta el registro de Muelle");
         }
@@ -96,7 +97,11 @@ public sealed partial class HttpServer(DeployEngine engine, AuthService users, U
     };
 
     private static void MapHealth(IEndpointRouteBuilder app) =>
-        app.MapMethods("/healthz", get, c => c.Response.TextAsync(StatusCodes.Status200OK, "ok"));
+        app.MapMethods("/healthz", get, c =>
+        {
+            Tracing.Discard(); // Docker la pide cada 30 segundos
+            return c.Response.TextAsync(StatusCodes.Status200OK, "ok");
+        }).DisableHttpMetrics();
 
     /// <summary>La interfaz y su API.</summary>
     public WebApplication UI(int port, bool blockPeers)
@@ -111,7 +116,7 @@ public sealed partial class HttpServer(DeployEngine engine, AuthService users, U
         app.MapPost("/api/login/passkey", Api(PasskeyLoginAsync));
         app.MapMethods("/api/setup/status", get, Api(SetupStatusAsync));
         app.MapPost("/api/setup", Api(SetupAsync));
-        app.MapGet("/api/events", (RequestDelegate)EventsAsync);
+        app.MapGet("/api/events", (RequestDelegate)EventsAsync).DisableHttpMetrics(); // dura lo que la página abierta
 
         Handle("POST", "/api/logout", Role.Viewer, LogoutAsync);
         Handle("GET", "/api/me", Role.Viewer, (_, user) => Task.FromResult<object?>(user));
@@ -124,6 +129,8 @@ public sealed partial class HttpServer(DeployEngine engine, AuthService users, U
         Handle("POST", "/api/users", Role.Admin, AddUserAsync);
         Handle("PUT", "/api/users/{id}", Role.Admin, EditUserAsync);
         Handle("DELETE", "/api/users/{id}", Role.Admin, DeleteUserAsync);
+        Handle("GET", "/api/settings/telemetry", Role.Admin, (_, _) => Task.FromResult<object?>(TelemetryNow()));
+        Handle("PUT", "/api/settings/telemetry", Role.Admin, EditTelemetryAsync);
         Handle("GET", "/api/state", Role.Viewer, StateAsync);
         Handle("POST", "/api/repos", Role.Admin, AddRepoAsync);
         Handle("PUT", "/api/repos/{id}", Role.Admin, EditRepoAsync);

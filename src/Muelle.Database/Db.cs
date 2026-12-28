@@ -15,6 +15,7 @@ public sealed class Db : IAsyncDisposable
         var b = new NpgsqlSlimDataSourceBuilder(connectionString);
         b.EnableTransportSecurity();
         b.EnableArrays();
+        b.Name = "muelle"; // el que llevan sus métricas, en vez de la dirección
         source = b.Build();
     }
 
@@ -43,7 +44,7 @@ public sealed class Db : IAsyncDisposable
                     await db.DisposeAsync();
                     throw new Failure("no se puede conectar con PostgreSQL: " + e.Message, e);
                 }
-                Log.Print("esperando a PostgreSQL: " + e.Message);
+                Log.Warn("esperando a PostgreSQL: " + e.Message);
             }
             try
             {

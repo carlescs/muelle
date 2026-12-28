@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Builder;
 using Muelle.Auth;
 using Muelle.Deploy;
 using Muelle.Server;
+using Muelle.Telemetry;
 using Muelle.Updates;
 
 namespace Muelle.Tests.Testkit;
@@ -24,10 +25,10 @@ public sealed class Site(string url)
 
     public string Url => url;
 
-    internal static HttpServer NewServer(Fixture f, CancellationToken stopping = default) =>
-        new(f.Engine, f.Users, new(f.Store, f.Engine.Docker, ""), stopping);
+    internal static HttpServer NewServer(Fixture f, CancellationToken stopping = default, TelemetryExporter? telemetry = null) =>
+        new(f.Engine, f.Users, new(f.Store, f.Engine.Docker, ""), telemetry ?? new(f.Store), stopping);
 
-    internal static HttpServer NewServer(DeployEngine engine, AuthService users) => new(engine, users, new UpdateChecker(engine.Store, engine.Docker, ""), default);
+    internal static HttpServer NewServer(DeployEngine engine, AuthService users) => new(engine, users, new UpdateChecker(engine.Store, engine.Docker, ""), new(engine.Store), default);
 
     public static Task<Site> UIAsync(Fixture f) => StartAsync(f.Test, NewServer(f).UI(0, blockPeers: false));
 

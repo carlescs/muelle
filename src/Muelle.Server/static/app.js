@@ -591,6 +591,36 @@ function passwordFor(u) {
   }, h('label', {}, `Nueva contraseña para ${u.username}`, h('small', {}, 'Al menos 12 caracteres. Se cerrarán sus sesiones y tendrá que volver a crear sus llaves de acceso.'), pw));
 }
 
+// ---- Telemetría ----
+async function telemetryView(v) {
+  const t = await call('GET', '/settings/telemetry');
+  if (v !== view) return;
+  const enabled = h('input', { type: 'checkbox', checked: t.enabled });
+  const endpoint = h('input', { type: 'url', value: t.endpoint, placeholder: 'http://otel-collector:4317' });
+  const protocol = h('select', {}, h('option', { value: 'grpc' }, 'gRPC (puerto 4317)'), h('option', { value: 'http' }, 'HTTP (puerto 4318)'));
+  protocol.value = t.http ? 'http' : 'grpc';
+  const headers = h('textarea', { spellcheck: 'false', autocomplete: 'off', placeholder: t.hasHeaders ? 'Hay cabeceras guardadas. Escribe para sustituirlas.' : 'Authorization: Bearer …' });
+  const remove = h('input', { type: 'checkbox', onchange: () => { headers.disabled = remove.checked; } });
+  const newHeaders = () => { // null conserva las guardadas
+    if (remove.checked) return '';
+    return headers.value.trim() || null;
+  };
+  enabled.onchange = () => { endpoint.required = enabled.checked; };
+  endpoint.required = t.enabled;
+  show(h('div', { cls: 'head' }, h('h1', { cls: 'grow' }, 'Telemetría')),
+    h('p', { cls: 'muted' }, 'Envía las trazas, las métricas y el registro de Muelle a un colector de OpenTelemetry.'),
+    t.problem && h('div', { cls: 'notice bad' }, 'El colector ' + t.problem),
+    h('form', { onsubmit: act(async () => {
+      const saved = await call('PUT', '/settings/telemetry', { enabled: enabled.checked, endpoint: endpoint.value, http: protocol.value === 'http', headers: newHeaders() });
+      toast(saved.problem ? 'Guardado, pero el envío falla' : 'Telemetría guardada'); await route();
+    }) },
+      h('label', { cls: 'check' }, enabled, h('span', {}, 'Enviar telemetría')),
+      h('div', { cls: 'fields' }, h('label', {}, 'Dirección del colector', endpoint), h('label', {}, 'Protocolo OTLP', protocol)),
+      h('label', {}, 'Cabeceras', h('small', {}, 'Opcionales, una por línea, para un colector que pida credenciales. No se vuelven a mostrar.'), headers),
+      t.hasHeaders && h('label', { cls: 'check' }, remove, h('span', {}, 'Quitar las cabeceras guardadas')),
+      h('button', { cls: 'primary' }, 'Guardar')));
+}
+
 function addPasskey() {
   const name = h('input', { required: true, maxlength: '64', autocomplete: 'off', placeholder: 'Móvil, portátil…' });
   const pw = h('input', { type: 'password', required: true, autocomplete: 'current-password' });
@@ -629,7 +659,7 @@ async function accountView(v) {
 }
 
 // ---- Rutas ----
-const VIEWS = { repos: reposView, users: usersView, account: accountView, setup: setupView };
+const VIEWS = { repos: reposView, users: usersView, telemetry: telemetryView, account: accountView, setup: setupView };
 // El nombre sale de la dirección y acaba en la ruta de la API: con «..» un enlace preparado
 // dirigiría las peticiones a otra parte. Es la misma regla que aplica el servidor.
 const STACK_NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/;

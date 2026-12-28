@@ -47,7 +47,7 @@ public sealed partial class DeployEngine
                 }
                 catch (Exception e) when (!ct.IsCancellationRequested)
                 {
-                    if (e.Message != last) Log.Print($"vigilando los contenedores: {e.Message}; se reintenta");
+                    if (e.Message != last) Log.Warn($"vigilando los contenedores: {e.Message}; se reintenta");
                     last = e.Message;
                 }
                 await Task.Delay(TimeSpan.FromSeconds(5), ct);

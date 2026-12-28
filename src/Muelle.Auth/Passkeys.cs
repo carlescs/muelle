@@ -273,7 +273,7 @@ public sealed partial class AuthService
 
     /// <summary>Registra por qué no vale una llave; al usuario no le diría nada.</summary>
     private static void LogRejected(Exception e, string user = "") =>
-        Log.Print($"llave de acceso{(user == "" ? "" : " de " + user)} rechazada: {e.Message}");
+        Log.Warn($"llave de acceso{(user == "" ? "" : " de " + user)} rechazada: {e.Message}");
 }
 
 /// <summary>Lo que responde el navegador, que Fido2 solo sabe leer con reflexión.</summary>

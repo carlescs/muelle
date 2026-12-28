@@ -1,6 +1,7 @@
 using System.Text;
 using Microsoft.AspNetCore.Http;
 using Muelle.Auth;
+using Muelle.Common;
 using Muelle.Model;
 
 namespace Muelle.Server;
@@ -20,6 +21,7 @@ public sealed partial class HttpServer
     /// </summary>
     private async Task EventsAsync(HttpContext c)
     {
+        Tracing.Discard();
         try
         {
             await CurrentUserAsync(c);

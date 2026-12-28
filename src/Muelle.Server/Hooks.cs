@@ -82,7 +82,7 @@ public sealed partial class HttpServer
         }
         catch (Exception e)
         {
-            if (!stopping.IsCancellationRequested) Log.Print($"webhook de {repo.Url}: {e.Message}");
+            if (!stopping.IsCancellationRequested) Log.Warn($"webhook de {repo.Url}: {e.Message}");
         }
     }
 

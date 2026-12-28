@@ -51,7 +51,10 @@ public sealed partial class GitClient(string dir, string protocols, Commands com
         limit.CancelAfter(timeout);
         try
         {
-            return await commands.CaptureAsync("git", ["--git-dir", Bare(r), .. args], env, limit.Token);
+            using var activity = Tracing.Start("git " + (args[0] == "--work-tree" ? args[2] : args[0]))?.SetTag("muelle.repo.id", r.Id);
+            var res = await commands.CaptureAsync("git", ["--git-dir", Bare(r), .. args], env, limit.Token);
+            activity?.SetTag("process.exit.code", res.ExitCode); // distinto de 0 no siempre es un fallo
+            return res;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {

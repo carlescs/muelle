@@ -60,7 +60,7 @@ public class UpdateTests : Test
         await FakeAsync("sha256:vieja");
 
         var updates = new UpdateChecker(f.Store, f.Engine.Docker, "") { GitHubApi = url };
-        var s = await Site.StartAsync(this, new HttpServer(f.Engine, f.Users, updates, default).UI(0, blockPeers: false));
+        var s = await Site.StartAsync(this, new HttpServer(f.Engine, f.Users, updates, new(f.Store), default).UI(0, blockPeers: false));
         var admin = await s.AdminAsync();
         const string notes = "/api/stacks/a/notes?service=web";
         await s.ExpectAsync(401, null, "POST", "/api/stacks/a/updates");

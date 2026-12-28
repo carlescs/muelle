@@ -82,6 +82,10 @@ public sealed partial class StateStore
                         Images = JsonSerializer.Deserialize(r.GetString(10), StoreJson.Default.DictionaryStringString)!, Error = r.GetString(11),
                         Created = r.GetDateTime(12), Started = r.Time(13), Finished = r.Time(14),
                     }, ct);
+                st.Telemetry = (await c.QueryAsync("SELECT enabled, endpoint, http, headers FROM telemetry", r => new TelemetrySettings
+                {
+                    Enabled = r.GetBoolean(0), Endpoint = r.GetString(1), Http = r.GetBoolean(2), Headers = r.GetString(3),
+                }, ct))[0];
                 return (st, rev);
             }, ct, IsolationLevel.RepeatableRead);
         }
@@ -148,6 +152,11 @@ public sealed partial class StateStore
                     started_at = excluded.started_at, finished_at = excluded.finished_at
                     """, d.Id, d.Stack, d.Status.ToString().ToLowerInvariant(), d.Trigger, d.User, d.Commit, Text(d.Message), d.Tree, d.Tag, d.RollbackOf,
                     JsonSerializer.Serialize(d.Images, StoreJson.Default.DictionaryStringString), Text(d.Error), d.Created, d.Started, d.Finished);
+            }
+            if (next.Telemetry != prev.Telemetry)
+            {
+                batch.Add("UPDATE telemetry SET enabled = $1, endpoint = $2, http = $3, headers = $4",
+                    next.Telemetry.Enabled, next.Telemetry.Endpoint, next.Telemetry.Http, next.Telemetry.Headers);
             }
             if (batch.BatchCommands.Count > 0) await batch.ExecuteNonQueryAsync(ct);
         }, ct);

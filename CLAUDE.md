@@ -44,6 +44,8 @@ Un proyecto por capa en `src/`, con las dependencias en un solo sentido: `Server
 
 **HTTP (`Server`).** Las rutas están en `HttpServer.UI`, cada una con su rol mínimo. Los handlers devuelven el objeto que se responde en JSON. Solo los `UserError` (`UserError.Invalid`, `UserError.NotFound`…) llegan al usuario con su mensaje; cualquier otra excepción se registra y se responde como 500 genérico.
 
+**Telemetría.** `Muelle.Telemetry` envía trazas, métricas y registro por OTLP según `State.Telemetry`; `TelemetryExporter.Refresh()` aplica los cambios sin reiniciar. El resto del código no depende de OpenTelemetry: usa `Tracing` y `Log`, de `Muelle.Common`. Todo lo que pasa por `Log.Print` y `Log.Warn` sale del equipo; lo que contenga un secreto va con `Log.PrintSecret`. No pongas en las trazas argumentos ni salida de programas. Las rutas que solo harían ruido llaman a `Tracing.Discard()`.
+
 **Tiempo real.** `EventHub` y `/api/events` (SSE) avisan solo de qué ha cambiado (`state`, `containers:<stack>`, `log:<id>`), nunca del contenido: la web lo pide a la API, que comprueba permisos. Sin conexión, sondea.
 
 **Interfaz.** `src/Muelle.Server/static/app.js` es JavaScript sin framework ni compilación. Crea el DOM con `h()`, nunca con `innerHTML`, porque nombres, commits y logs son texto ajeno. La CSP solo admite recursos propios y no permite scripts ni estilos en línea.
