@@ -25,8 +25,8 @@ public sealed class Site(string url)
 
     public string Url => url;
 
-    internal static HttpServer NewServer(Fixture f, CancellationToken stopping = default, TelemetryExporter? telemetry = null) =>
-        new(f.Engine, f.Users, new(f.Store, f.Engine.Docker, ""), telemetry ?? new(f.Store), stopping);
+    internal static HttpServer NewServer(Fixture f, CancellationToken stopping = default, TelemetryExporter? telemetry = null, string registry = "ghcr.io") =>
+        new(f.Engine, f.Users, new(f.Store, f.Engine.Docker, ""), telemetry ?? new(f.Store), stopping) { GitHubRegistry = registry };
 
     internal static HttpServer NewServer(DeployEngine engine, AuthService users) => new(engine, users, new UpdateChecker(engine.Store, engine.Docker, ""), new(engine.Store), default);
 
