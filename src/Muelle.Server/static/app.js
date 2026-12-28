@@ -621,6 +621,27 @@ async function telemetryView(v) {
       h('button', { cls: 'primary' }, 'Guardar')));
 }
 
+// ---- Imágenes privadas ----
+async function registryView(v) {
+  const { username } = await call('GET', '/settings/registry');
+  if (v !== view) return;
+  const user = h('input', { required: true, value: username, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' });
+  const token = h('input', { type: 'password', required: true, autocomplete: 'off', placeholder: 'ghp_…' });
+  show(h('div', { cls: 'head' }, h('h1', { cls: 'grow' }, 'Imágenes privadas')),
+    h('p', { cls: 'muted' }, 'Inicia sesión en GitHub Container Registry para descargar tus imágenes privadas de ghcr.io y buscar sus actualizaciones.'),
+    username && h('div', { cls: 'list mb-3' }, h('div', { cls: 'row grid-cols-[minmax(0,1fr)_auto]' },
+      h('div', { cls: 'min-w-0 wrap-anywhere' }, h('strong', {}, username), h('small', {}, 'Sesión iniciada en ghcr.io')),
+      h('button', { cls: 'danger', onclick: () => confirmDialog('¿Cerrar la sesión en ghcr.io?', 'Muelle no podrá descargar imágenes privadas. Los contenedores en marcha siguen igual.', 'Cerrar sesión', async () => {
+        await call('DELETE', '/settings/registry'); toast('Sesión cerrada'); await route();
+      }) }, 'Cerrar sesión'))),
+    h('form', { onsubmit: act(async () => {
+      await call('PUT', '/settings/registry', { username: user.value, token: token.value }); toast('Sesión iniciada en ghcr.io'); await route();
+    }) },
+      h('label', {}, 'Usuario de GitHub', user),
+      h('label', {}, 'Token', h('small', {}, 'Un token classic con permiso read:packages: ghcr.io no admite los fine-grained. No se vuelve a mostrar.'), token),
+      h('button', { cls: 'primary' }, username ? 'Sustituir' : 'Iniciar sesión')));
+}
+
 function addPasskey() {
   const name = h('input', { required: true, maxlength: '64', autocomplete: 'off', placeholder: 'Móvil, portátil…' });
   const pw = h('input', { type: 'password', required: true, autocomplete: 'current-password' });
@@ -659,7 +680,7 @@ async function accountView(v) {
 }
 
 // ---- Rutas ----
-const VIEWS = { repos: reposView, users: usersView, telemetry: telemetryView, account: accountView, setup: setupView };
+const VIEWS = { repos: reposView, users: usersView, telemetry: telemetryView, registry: registryView, account: accountView, setup: setupView };
 // El nombre sale de la dirección y acaba en la ruta de la API: con «..» un enlace preparado
 // dirigiría las peticiones a otra parte. Es la misma regla que aplica el servidor.
 const STACK_NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/;

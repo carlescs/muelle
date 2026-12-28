@@ -131,6 +131,9 @@ public sealed partial class HttpServer(DeployEngine engine, AuthService users, U
         Handle("DELETE", "/api/users/{id}", Role.Admin, DeleteUserAsync);
         Handle("GET", "/api/settings/telemetry", Role.Admin, _ => Task.FromResult<object?>(TelemetryNow()));
         Handle("PUT", "/api/settings/telemetry", Role.Admin, EditTelemetryAsync);
+        Handle("GET", "/api/settings/registry", Role.Admin, _ => Task.FromResult<object?>(RegistryNow()));
+        Handle("PUT", "/api/settings/registry", Role.Admin, RegistryLogInAsync);
+        Handle("DELETE", "/api/settings/registry", Role.Admin, _ => Task.FromResult<object?>(RegistryLogOut()));
         HandleUser("GET", "/api/state", Role.Viewer, (_, user) => StateAsync(user));
         Handle("POST", "/api/repos", Role.Admin, AddRepoAsync);
         Handle("PUT", "/api/repos/{id}", Role.Admin, EditRepoAsync);

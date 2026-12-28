@@ -26,6 +26,8 @@
   @apply hover:text-ink aria-[current]:font-semibold aria-[current]:text-accent;
   @apply md:min-h-10 md:flex-none md:flex-row md:justify-start md:gap-3 md:px-3 md:text-[15px] md:hover:bg-hover md:aria-[current]:bg-hover;
   @apply [&_svg]:size-6 [&_svg]:shrink-0 md:[&_svg]:size-5;
+  /* Los ajustes tienen más entradas: en el móvil, cada una ocupa lo que su texto. */
+  @apply max-md:in-[#submenu]:flex-auto max-md:in-[#submenu]:px-0 max-md:in-[#submenu]:text-[11px];
 }
 
 @layer components {

@@ -88,6 +88,12 @@ internal sealed class TelemetryInput
     public string? Headers { get; set => field = value?.Trim(); }
 }
 
+internal sealed class RegistryInput
+{
+    public string Username { get; set => field = value?.Trim() ?? ""; } = "";
+    public string Token { get; set => field = value?.Trim() ?? ""; } = "";
+}
+
 internal sealed class PushInput
 {
     public string Ref { get; set => field = value ?? ""; } = "";
@@ -111,6 +117,9 @@ internal sealed record RepoView(string Id, string Url, string Branch, string Hoo
 
 /// <summary>La telemetría sin sus cabeceras, que pueden llevar credenciales. Problem es por qué falla el envío.</summary>
 internal sealed record TelemetryView(bool Enabled, string Endpoint, bool Http, bool HasHeaders, string Problem);
+
+/// <summary>La sesión en el registro de GitHub, sin su token. Username está vacío si no se ha iniciado.</summary>
+internal sealed record RegistryView(string Username);
 
 internal sealed record StackView
 {
@@ -153,6 +162,8 @@ internal sealed record StackDetail
 [JsonSerializable(typeof(PushInput))]
 [JsonSerializable(typeof(TelemetryInput))]
 [JsonSerializable(typeof(TelemetryView))]
+[JsonSerializable(typeof(RegistryInput))]
+[JsonSerializable(typeof(RegistryView))]
 [JsonSerializable(typeof(Done))]
 [JsonSerializable(typeof(Problem))]
 [JsonSerializable(typeof(Ignored))]
