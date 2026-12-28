@@ -133,8 +133,12 @@ Ten en cuenta que:
 
 ### Imágenes privadas
 
+Para usar imágenes privadas de ghcr.io, un administrador inicia sesión en **Ajustes › Imágenes** con su usuario de GitHub y un token *classic* con permiso `read:packages` (ghcr.io no admite los *fine-grained*). Muelle comprueba las credenciales antes de guardarlas y las usa para desplegar y para buscar actualizaciones.
+
+Para otros registros, por SSH:
+
 ```bash
-sudo docker exec -it -e HOME=/volume1/docker/muelle/data/home muelle docker login ghcr.io
+sudo docker exec -it -e HOME=/volume1/docker/muelle/data/home muelle docker login registro.ejemplo.com
 ```
 
 ## Actualizaciones de imágenes
@@ -188,7 +192,7 @@ El tag llega al compose en la variable que elijas en el stack (`LYDIUS_VERSION`,
 ## Seguridad
 
 - Muelle usa el socket de Docker: quien entre en la web, o pueda escribir en un repositorio con despliegue automático, controla el NAS. No publiques el puerto 8085 en internet.
-- El token de Git, las variables, los secretos y las cabeceras de la telemetría se guardan sin cifrar en la base de datos. Protege sus copias de seguridad. Las contraseñas de los usuarios se guardan con Argon2id.
+- El token de Git, las variables, los secretos y las cabeceras de la telemetría se guardan sin cifrar en la base de datos. Protege sus copias de seguridad. Las credenciales de los registros de imágenes tampoco se cifran: están en `home/.docker/config.json`, en la carpeta de datos. Las contraseñas de los usuarios se guardan con Argon2id.
 - Si tu proxy no es un contenedor, `MUELLE_BLOCK_CONTAINERS=true` cierra la interfaz a los demás contenedores de sus redes. Con Traefik, déjalo en `false`.
 - Con token, Git no sigue redirecciones, para no entregarlo a otro servidor. Usa la URL definitiva del repositorio (en GitLab, acabada en `.git`).
 - Los compose no pueden usar `provider` ni `include` remotos (`oci://` o Git): ejecutarían o traerían código ajeno al repositorio, incluso al simular.
@@ -261,7 +265,7 @@ tests/             pruebas y sus utilidades comunes (Testkit/)
 web/               fuente de los estilos (Tailwind)
 ```
 
-Las dependencias van en un solo sentido: `Server` → `Deploy` → `Store`, `Git`, `Docker` → `Model`, `Server` → `Updates` → `Store`, `Docker`, `Registry`, y `Server` → `Telemetry` → `Store`; `Events` no depende de ninguno. Para cambiar la base de datos, añade otro fichero `.sql`; no edites los ya publicados.
+Las dependencias van en un solo sentido: `Server` → `Deploy` → `Store`, `Git`, `Docker` → `Model`, `Server` → `Updates` → `Store`, `Docker`, `Registry`, `Server` → `Registry`, y `Server` → `Telemetry` → `Store`; `Events` no depende de ninguno. Para cambiar la base de datos, añade otro fichero `.sql`; no edites los ya publicados.
 
 ## Desarrollo
 
