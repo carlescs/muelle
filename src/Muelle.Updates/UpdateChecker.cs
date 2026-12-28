@@ -85,7 +85,7 @@ public sealed partial class UpdateChecker(StateStore store, DockerClient docker,
             }
             catch (Exception e) when (!ct.IsCancellationRequested)
             {
-                Log.Print($"buscando actualizaciones de {s.Name}: {e.Message}");
+                Log.Warn($"buscando actualizaciones de {s.Name}: {e.Message}");
             }
         }
     }
@@ -112,6 +112,7 @@ public sealed partial class UpdateChecker(StateStore store, DockerClient docker,
     /// </summary>
     public async Task CheckAsync(string stack, CancellationToken ct)
     {
+        using var activity = Tracing.Start("check updates")?.SetTag("muelle.stack", stack);
         await checking.WaitAsync(ct);
         try
         {

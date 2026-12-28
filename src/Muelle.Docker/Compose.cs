@@ -33,6 +33,7 @@ public sealed record Compose(DockerClient Client, string Project, string File, O
     public async Task RunAsync(CancellationToken ct, params string[] args)
     {
         Log.Write($"\n$ docker compose {string.Join(' ', args)}\n");
+        using var activity = Tracing.Start("docker compose " + args.First(a => !a.StartsWith('-')));
         int code;
         try
         {
@@ -42,7 +43,10 @@ public sealed record Compose(DockerClient Client, string Project, string File, O
         {
             throw new Failure($"docker compose {args[0]} superó el tiempo máximo", e);
         }
-        if (code != 0) throw new Failure($"docker compose {args[0]} falló (exit status {code})");
+        activity?.SetTag("process.exit.code", code);
+        if (code == 0) return;
+        activity.Fail($"exit status {code}");
+        throw new Failure($"docker compose {args[0]} falló (exit status {code})");
     }
 
     /// <summary>

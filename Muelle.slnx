@@ -12,6 +12,7 @@
     <Project Path="src/Muelle.Registry/Muelle.Registry.csproj" />
     <Project Path="src/Muelle.Server/Muelle.Server.csproj" />
     <Project Path="src/Muelle.Store/Muelle.Store.csproj" />
+    <Project Path="src/Muelle.Telemetry/Muelle.Telemetry.csproj" />
     <Project Path="src/Muelle.Updates/Muelle.Updates.csproj" />
     <Project Path="src/Muelle/Muelle.csproj" />
   </Folder>

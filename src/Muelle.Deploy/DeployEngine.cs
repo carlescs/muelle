@@ -1,3 +1,4 @@
+using System.Diagnostics.Metrics;
 using Muelle.Command;
 using Muelle.Common;
 using Muelle.Docker;
@@ -15,6 +16,9 @@ public sealed partial class DeployEngine(StateStore store, GitClient git, Docker
 {
     private readonly Signal wake = new();
     private readonly SemaphoreSlim checking = new(1);
+
+    private static readonly Histogram<double> duration = Tracing.Meter.CreateHistogram("muelle.deployment.duration", "s",
+        "Duración de los despliegues", advice: new InstrumentAdvice<double> { HistogramBucketBoundaries = [1, 5, 10, 30, 60, 120, 300, 600, 1800] });
 
     public StateStore Store => store;
     public GitClient Git => git;
@@ -93,7 +97,7 @@ public sealed partial class DeployEngine(StateStore store, GitClient git, Docker
         }
         catch (Exception e)
         {
-            Log.Print("no se puede guardar el estado: " + e.Message);
+            Log.Warn("no se puede guardar el estado: " + e.Message);
             return null;
         }
     }
@@ -114,7 +118,7 @@ public sealed partial class DeployEngine(StateStore store, GitClient git, Docker
             }
             catch (Exception e)
             {
-                Log.Print($"resultado de #{result.Id}: {e.Message}; se reintenta");
+                Log.Warn($"resultado de #{result.Id}: {e.Message}; se reintenta");
             }
             await Task.Delay(TimeSpan.FromSeconds(5), ct);
         }
@@ -122,6 +126,8 @@ public sealed partial class DeployEngine(StateStore store, GitClient git, Docker
 
     private async Task ExecuteAsync(Deployment d, CancellationToken ct)
     {
+        using var activity = Tracing.Start("deploy")?.SetTag("muelle.stack", d.Stack).SetTag("muelle.deployment.id", d.Id)
+            .SetTag("muelle.deployment.trigger", d.Trigger);
         Output? log = null;
         try
         {
@@ -148,7 +154,14 @@ public sealed partial class DeployEngine(StateStore store, GitClient git, Docker
             // Sin registro no se empieza; si ya se había terminado, el resultado no cambia.
             if (d.Finished == null) Finish(d, e.Message);
         }
-        Log.Print($"despliegue #{d.Id} de {d.Stack} ({d.Trigger}): {d.Status.ToString().ToLowerInvariant()} {d.Error}");
+        var status = d.Status.ToString().ToLowerInvariant();
+        activity?.SetTag("muelle.deployment.status", status).SetTag("muelle.commit", d.Commit).SetTag("muelle.tag", d.Tag);
+        if (d.Status == Status.Failed) activity.Fail(d.Error);
+        duration.Record((d.Finished!.Value - d.Started!.Value).TotalSeconds,
+            new("muelle.stack", d.Stack), new("muelle.deployment.trigger", d.Trigger), new("muelle.deployment.status", status));
+        var line = $"despliegue #{d.Id} de {d.Stack} ({d.Trigger}): {status} {d.Error}";
+        if (d.Status == Status.Failed) Log.Warn(line);
+        else Log.Print(line);
     }
 
     private static void Finish(Deployment d, string? error)
@@ -224,7 +237,7 @@ public sealed partial class DeployEngine(StateStore store, GitClient git, Docker
         }
         await c.RunAsync(ct, "up", "-d", "--remove-orphans", build ? "--build" : "--no-build");
         log.WriteLine("\nComprobando contenedores...");
-        await docker.WaitHealthyAsync(s.Name, HealthTimeout, Stable, ct);
+        using (Tracing.Start("wait healthy")) await docker.WaitHealthyAsync(s.Name, HealthTimeout, Stable, ct);
         d.Images = await docker.PinnedAsync(s.Name, cfg, d.Id, ct);
         HashSet<string> used = [.. d.Images.Values, .. store.Snapshot().Deployments.SelectMany(x => x.Images.Values)];
         await docker.CleanLocalAsync(s.Name, used, ct);
@@ -242,7 +255,7 @@ public sealed partial class DeployEngine(StateStore store, GitClient git, Docker
         }
         catch (Failure e)
         {
-            Log.Print($"guardando el commit de {stack}: {e.Message}"); // a lo sumo, se despliega dos veces
+            Log.Warn($"guardando el commit de {stack}: {e.Message}"); // a lo sumo, se despliega dos veces
         }
     }
 
@@ -292,6 +305,7 @@ public sealed partial class DeployEngine(StateStore store, GitClient git, Docker
     /// <summary>Compara cada stack con el último commit y encola los que han cambiado.</summary>
     public async Task CheckRepoAsync(string id, CancellationToken ct)
     {
+        using var activity = Tracing.Start("check repo")?.SetTag("muelle.repo.id", id);
         await checking.WaitAsync(ct);
         try
         {
@@ -312,6 +326,7 @@ public sealed partial class DeployEngine(StateStore store, GitClient git, Docker
             catch (Exception e) when (!ct.IsCancellationRequested)
             {
                 problem = e;
+                activity.Fail(e.Message);
             }
             await store.UpdateAsync(st =>
             {
@@ -351,7 +366,7 @@ public sealed partial class DeployEngine(StateStore store, GitClient git, Docker
                     }
                     catch (Exception e) when (!ct.IsCancellationRequested)
                     {
-                        Log.Print($"comprobando {r.Url}: {e.Message}");
+                        Log.Warn($"comprobando {r.Url}: {e.Message}");
                     }
                 }
                 await Task.Delay(every, ct);
