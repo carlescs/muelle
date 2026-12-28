@@ -17,7 +17,7 @@ public sealed partial class HttpServer
     /// Guarda la configuración, la aplica sin reiniciar y prueba el colector. Que no responda no
     /// impide guardar: puede ser un stack que aún no se ha desplegado.
     /// </summary>
-    private async Task<object?> EditTelemetryAsync(HttpContext c, User user)
+    private async Task<object?> EditTelemetryAsync(HttpContext c)
     {
         var input = await c.JsonAsync(ServerJson.Default.TelemetryInput);
         if (input.Endpoint == "" && input.Enabled) throw UserError.Invalid("Escribe la dirección del colector");

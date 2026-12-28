@@ -47,7 +47,8 @@ internal sealed class App(Func<string, string?> environment, TextWriter output)
     {
         await using var db = await Db.ConnectAsync(environment, ct);
         var password = await new AuthService(db).ResetAsync(username, ct);
-        await output.WriteLineAsync($"Nueva contraseña de {username}: {password}");
+        // Ya está cambiada: hay que enseñarla aunque se cancele.
+        await output.WriteLineAsync($"Nueva contraseña de {username}: {password}".AsMemory(), CancellationToken.None);
     }
 
     private async Task ServeAsync(CancellationToken stop)

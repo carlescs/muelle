@@ -60,7 +60,10 @@ public sealed partial class HttpServer
                 }
             }
         }
-        catch (Exception e) when (e is OperationCanceledException or IOException) { } // se apaga, o el cliente se ha ido
+        catch (Exception e) when (e is OperationCanceledException or IOException)
+        {
+            // Se apaga, o el cliente se ha ido.
+        }
 
         async Task SendAsync(string text)
         {

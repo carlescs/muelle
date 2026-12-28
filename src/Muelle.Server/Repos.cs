@@ -27,7 +27,7 @@ public sealed partial class HttpServer
         }
     }
 
-    private async Task<object?> AddRepoAsync(HttpContext c, User user)
+    private async Task<object?> AddRepoAsync(HttpContext c)
     {
         var input = await c.JsonAsync(ServerJson.Default.RepoInput);
         var branch = input.Branch == "" ? "main" : input.Branch;
@@ -58,7 +58,7 @@ public sealed partial class HttpServer
         return new NewRepo(repo.Id);
     }
 
-    private async Task<object?> EditRepoAsync(HttpContext c, User user)
+    private async Task<object?> EditRepoAsync(HttpContext c)
     {
         var input = await c.JsonAsync(ServerJson.Default.RepoInput);
         var id = c.Route("id");
@@ -73,7 +73,7 @@ public sealed partial class HttpServer
         return null;
     }
 
-    private async Task<object?> DeleteRepoAsync(HttpContext c, User user)
+    private async Task<object?> DeleteRepoAsync(HttpContext c)
     {
         var id = c.Route("id");
         Repo gone = new();
@@ -87,7 +87,7 @@ public sealed partial class HttpServer
         return null;
     }
 
-    private async Task<object?> ScanRepoAsync(HttpContext c, User user)
+    private async Task<object?> ScanRepoAsync(HttpContext c)
     {
         var st = store.Snapshot();
         var repo = st.Repo(c.Route("id")) ?? throw UserError.NotFound();
@@ -96,7 +96,7 @@ public sealed partial class HttpServer
         return found.ConvertAll(f => f with { Running = running.Contains(f.Name), Added = st.Stacks.Exists(x => x.RepoId == repo.Id && x.File == f.File) });
     }
 
-    private async Task<object?> CheckRepoAsync(HttpContext c, User user)
+    private async Task<object?> CheckRepoAsync(HttpContext c)
     {
         await ExplainAsync("", async () =>
         {

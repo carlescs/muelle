@@ -78,7 +78,10 @@ public sealed class Commands
         {
             await pumps.WaitAsync(drain, CancellationToken.None);
         }
-        catch (TimeoutException) { } // un hijo suelto retiene la salida; el programa ya terminó
+        catch (TimeoutException)
+        {
+            // Un hijo suelto retiene la salida; el programa ya terminó.
+        }
         return process.ExitCode;
     }
 
@@ -125,7 +128,10 @@ public sealed class Commands
             {
                 while (await stream.ReadAsync(buffer) is > 0 and var n) handler(buffer.AsSpan(0, n));
             }
-            catch (Exception e) when (e is ObjectDisposedException or OperationCanceledException) { } // se dejó de esperar
+            catch (Exception e) when (e is ObjectDisposedException or OperationCanceledException)
+            {
+                // Se dejó de esperar.
+            }
         }
 
         public void Dispose()

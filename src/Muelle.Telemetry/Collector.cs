@@ -74,7 +74,10 @@ internal sealed class Collector : DelegatingHandler
             {
                 using var res = await client.SendAsync(req, ct);
             }
-            catch (Exception e) when (e is HttpRequestException or OperationCanceledException) { } // ya está apuntado
+            catch (Exception e) when (e is HttpRequestException or OperationCanceledException)
+            {
+                // Ya está apuntado en Problem.
+            }
         }));
     }
 
@@ -82,35 +85,35 @@ internal sealed class Collector : DelegatingHandler
     public void Stop() => stopping = true;
 
     // El exportador llama a una u otra según el protocolo.
-    protected override HttpResponseMessage Send(HttpRequestMessage req, CancellationToken ct)
+    protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        Authorize(req);
+        Authorize(request);
         try
         {
-            var res = base.Send(req, ct);
-            Note(req, Rejection(res));
+            var res = base.Send(request, cancellationToken);
+            Note(request, Rejection(res));
             return res;
         }
         catch (Exception e) when (e is HttpRequestException or OperationCanceledException)
         {
-            Note(req, Reason(e));
+            Note(request, Reason(e));
             throw;
         }
     }
 
-    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        Authorize(req);
+        Authorize(request);
         try
         {
-            var res = await base.SendAsync(req, ct);
-            await res.Content.LoadIntoBufferAsync(ct); // el resultado de gRPC llega detrás del cuerpo
-            Note(req, Rejection(res));
+            var res = await base.SendAsync(request, cancellationToken);
+            await res.Content.LoadIntoBufferAsync(cancellationToken); // el resultado de gRPC llega detrás del cuerpo
+            Note(request, Rejection(res));
             return res;
         }
         catch (Exception e) when (e is HttpRequestException or OperationCanceledException)
         {
-            Note(req, Reason(e));
+            Note(request, Reason(e));
             throw;
         }
     }

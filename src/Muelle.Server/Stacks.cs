@@ -36,7 +36,7 @@ public sealed partial class HttpServer
         };
     }
 
-    private Task<object?> StateAsync(HttpContext c, User user)
+    private Task<object?> StateAsync(User user)
     {
         var st = store.Snapshot();
         var repos = st.Repos.ConvertAll(r => new RepoView(r.Id, r.Url, r.Branch, user.Role == Role.Admin ? r.HookSecret : "",
@@ -45,7 +45,7 @@ public sealed partial class HttpServer
         return Task.FromResult<object?>(new StateView(repos, stacks, Warning));
     }
 
-    private async Task<object?> AddStacksAsync(HttpContext c, User user)
+    private async Task<object?> AddStacksAsync(HttpContext c)
     {
         var input = await c.JsonAsync(ServerJson.Default.StacksInput);
         var repo = store.Snapshot().Repo(input.RepoId) ?? throw UserError.NotFound();
@@ -93,7 +93,7 @@ public sealed partial class HttpServer
         };
     }
 
-    private async Task<object?> EditStackAsync(HttpContext c, User user)
+    private async Task<object?> EditStackAsync(HttpContext c)
     {
         var input = await c.JsonAsync(ServerJson.Default.StackInput);
         if (!ValidVariable.IsMatch(input.TagVar)) throw UserError.Invalid("Nombre de variable no válido");
@@ -109,7 +109,7 @@ public sealed partial class HttpServer
     /// <summary>
     /// Solo olvida el stack y sus variables: contenedores, volúmenes y demás ficheros se quedan.
     /// </summary>
-    private async Task<object?> DeleteStackAsync(HttpContext c, User user)
+    private async Task<object?> DeleteStackAsync(HttpContext c)
     {
         var name = c.Route("name");
         Stack gone = new();
@@ -135,7 +135,7 @@ public sealed partial class HttpServer
         return new NewDeployment(await engine.EnqueueAsync(d));
     }
 
-    private async Task<object?> PreviewAsync(HttpContext c, User user)
+    private async Task<object?> PreviewAsync(HttpContext c)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(c.RequestAborted);
         limit.CancelAfter(requestTimeout);
@@ -155,7 +155,7 @@ public sealed partial class HttpServer
     }
 
     /// <summary>Busca imágenes nuevas sin esperar a la siguiente comprobación.</summary>
-    private async Task<object?> CheckUpdatesAsync(HttpContext c, User user)
+    private async Task<object?> CheckUpdatesAsync(HttpContext c)
     {
         var name = c.Route("name");
         if (store.Snapshot().Stack(name) == null) throw UserError.NotFound();
@@ -173,21 +173,21 @@ public sealed partial class HttpServer
         return updates.Result(name);
     }
 
-    private async Task<object?> ReleaseNotesAsync(HttpContext c, User user)
+    private async Task<object?> ReleaseNotesAsync(HttpContext c)
     {
         var name = c.Route("name");
         if (store.Snapshot().Stack(name) == null) throw UserError.NotFound();
         return await updates.NotesAsync(name, c.Request.Query["service"].ToString(), c.RequestAborted);
     }
 
-    private async Task<object?> ContainerLogsAsync(HttpContext c, User user)
+    private async Task<object?> ContainerLogsAsync(HttpContext c)
     {
         var x = store.Snapshot().Stack(c.Route("name")) ?? throw UserError.NotFound();
         return new ContainerLogs(await ExplainAsync("", () => docker.LogsAsync(x.Name, c.RequestAborted)));
     }
 
     /// <summary>El registro de un despliegue a partir de offset, como mucho 2 MB cada vez.</summary>
-    private async Task<object?> DeploymentLogAsync(HttpContext c, User user)
+    private async Task<object?> DeploymentLogAsync(HttpContext c)
     {
         _ = long.TryParse(c.Request.Query["offset"], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var offset);
         var id = c.RouteId();

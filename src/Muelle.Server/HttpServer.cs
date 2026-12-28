@@ -33,7 +33,7 @@ public sealed partial class HttpServer(DeployEngine engine, AuthService users, U
     /// <summary>Atiende una petición. Lo que devuelve se envía como JSON.</summary>
     private delegate Task<object?> Handler(HttpContext c);
 
-    /// <summary>Como Handler, para quien ha iniciado sesión.</summary>
+    /// <summary>Como Handler, para lo que depende de quién ha iniciado sesión.</summary>
     private delegate Task<object?> UserHandler(HttpContext c, User user);
 
     private static readonly string[] get = ["GET", "HEAD"];
@@ -119,29 +119,29 @@ public sealed partial class HttpServer(DeployEngine engine, AuthService users, U
         app.MapGet("/api/events", (RequestDelegate)EventsAsync).DisableHttpMetrics(); // dura lo que la página abierta
 
         Handle("POST", "/api/logout", Role.Viewer, LogoutAsync);
-        Handle("GET", "/api/me", Role.Viewer, (_, user) => Task.FromResult<object?>(user));
-        Handle("PUT", "/api/me/password", Role.Viewer, ChangePasswordAsync);
-        Handle("GET", "/api/me/passkeys", Role.Viewer, ListPasskeysAsync);
-        Handle("POST", "/api/me/passkeys/options", Role.Viewer, PasskeyOptionsAsync);
-        Handle("POST", "/api/me/passkeys", Role.Viewer, AddPasskeyAsync);
-        Handle("DELETE", "/api/me/passkeys/{id}", Role.Viewer, DeletePasskeyAsync);
+        HandleUser("GET", "/api/me", Role.Viewer, (_, user) => Task.FromResult<object?>(user));
+        HandleUser("PUT", "/api/me/password", Role.Viewer, ChangePasswordAsync);
+        HandleUser("GET", "/api/me/passkeys", Role.Viewer, ListPasskeysAsync);
+        HandleUser("POST", "/api/me/passkeys/options", Role.Viewer, PasskeyOptionsAsync);
+        HandleUser("POST", "/api/me/passkeys", Role.Viewer, AddPasskeyAsync);
+        HandleUser("DELETE", "/api/me/passkeys/{id}", Role.Viewer, DeletePasskeyAsync);
         Handle("GET", "/api/users", Role.Admin, ListUsersAsync);
         Handle("POST", "/api/users", Role.Admin, AddUserAsync);
         Handle("PUT", "/api/users/{id}", Role.Admin, EditUserAsync);
         Handle("DELETE", "/api/users/{id}", Role.Admin, DeleteUserAsync);
-        Handle("GET", "/api/settings/telemetry", Role.Admin, (_, _) => Task.FromResult<object?>(TelemetryNow()));
+        Handle("GET", "/api/settings/telemetry", Role.Admin, _ => Task.FromResult<object?>(TelemetryNow()));
         Handle("PUT", "/api/settings/telemetry", Role.Admin, EditTelemetryAsync);
-        Handle("GET", "/api/state", Role.Viewer, StateAsync);
+        HandleUser("GET", "/api/state", Role.Viewer, (_, user) => StateAsync(user));
         Handle("POST", "/api/repos", Role.Admin, AddRepoAsync);
         Handle("PUT", "/api/repos/{id}", Role.Admin, EditRepoAsync);
         Handle("DELETE", "/api/repos/{id}", Role.Admin, DeleteRepoAsync);
         Handle("GET", "/api/repos/{id}/scan", Role.Admin, ScanRepoAsync);
         Handle("POST", "/api/repos/{id}/check", Role.Operator, CheckRepoAsync);
         Handle("POST", "/api/stacks", Role.Admin, AddStacksAsync);
-        Handle("GET", "/api/stacks/{name}", Role.Viewer, StackDetailAsync);
+        HandleUser("GET", "/api/stacks/{name}", Role.Viewer, StackDetailAsync);
         Handle("PUT", "/api/stacks/{name}", Role.Admin, EditStackAsync);
         Handle("DELETE", "/api/stacks/{name}", Role.Admin, DeleteStackAsync);
-        Handle("POST", "/api/stacks/{name}/deploy", Role.Operator, DeployAsync);
+        HandleUser("POST", "/api/stacks/{name}/deploy", Role.Operator, DeployAsync);
         Handle("POST", "/api/stacks/{name}/preview", Role.Operator, PreviewAsync);
         Handle("POST", "/api/stacks/{name}/updates", Role.Operator, CheckUpdatesAsync);
         Handle("GET", "/api/stacks/{name}/notes", Role.Viewer, ReleaseNotesAsync);
@@ -149,7 +149,9 @@ public sealed partial class HttpServer(DeployEngine engine, AuthService users, U
         Handle("GET", "/api/deployments/{id}/log", Role.Operator, DeploymentLogAsync);
         return app;
 
-        void Handle(string method, string pattern, Role min, UserHandler handler) => app.MapMethods(pattern, method == "GET" ? get : [method], Api(async c =>
+        void Handle(string method, string pattern, Role min, Handler handler) => HandleUser(method, pattern, min, (c, _) => handler(c));
+
+        void HandleUser(string method, string pattern, Role min, UserHandler handler) => app.MapMethods(pattern, method == "GET" ? get : [method], Api(async c =>
         {
             var user = await CurrentUserAsync(c);
             if (user.Role < min) throw new UserError(ErrorKind.Forbidden, "Tu usuario no tiene permiso para esto");
