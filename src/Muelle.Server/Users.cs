@@ -39,7 +39,7 @@ public sealed partial class HttpServer
         return null;
     }
 
-    private async Task<object?> LogoutAsync(HttpContext c, User user)
+    private async Task<object?> LogoutAsync(HttpContext c)
     {
         SetSession(c, "", TimeSpan.Zero);
         await users.LogoutAsync(SessionToken(c), c.RequestAborted);
@@ -87,9 +87,9 @@ public sealed partial class HttpServer
 
     // ---- Administración ----
 
-    private async Task<object?> ListUsersAsync(HttpContext c, User user) => await users.ListAsync(c.RequestAborted);
+    private async Task<object?> ListUsersAsync(HttpContext c) => await users.ListAsync(c.RequestAborted);
 
-    private async Task<object?> AddUserAsync(HttpContext c, User user)
+    private async Task<object?> AddUserAsync(HttpContext c)
     {
         var input = await c.JsonAsync(ServerJson.Default.UserInput);
         await users.AddAsync(input.Username, input.Password, input.Role, c.RequestAborted);
@@ -99,14 +99,14 @@ public sealed partial class HttpServer
     private static long UserId(HttpContext c) =>
         long.TryParse(c.Route("id"), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var id) ? id : throw UserError.NotFound();
 
-    private async Task<object?> EditUserAsync(HttpContext c, User user)
+    private async Task<object?> EditUserAsync(HttpContext c)
     {
         var input = await c.JsonAsync(ServerJson.Default.UserInput);
         await users.EditAsync(UserId(c), input.Role, input.Disabled, input.Password, c.RequestAborted);
         return null;
     }
 
-    private async Task<object?> DeleteUserAsync(HttpContext c, User user)
+    private async Task<object?> DeleteUserAsync(HttpContext c)
     {
         await users.DeleteAsync(UserId(c), c.RequestAborted);
         return null;

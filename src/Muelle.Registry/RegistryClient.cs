@@ -9,14 +9,28 @@ using Muelle.Common;
 namespace Muelle.Registry;
 
 /// <summary>
-/// Pregunta a los registros de imágenes qué hay publicado, sin descargar ninguna imagen. Usa las
-/// credenciales que `docker login` guardó en dir/home.
+/// Pregunta a los registros de imágenes qué hay publicado, sin descargar ninguna imagen, e inicia
+/// sesión en ellos. Las credenciales son las de `docker login`, guardadas en dir/home.
 /// </summary>
 public sealed class RegistryClient(string dir)
 {
-    private readonly string config = Path.Combine(dir, "home", ".docker", "config.json");
+    private readonly Logins logins = new(dir);
 
-    public Repository Repository(ImageRef image) => new(config, image);
+    public Repository Repository(ImageRef image) => new(image, logins.Get(image.Host));
+
+    /// <summary>El usuario con el que se ha iniciado sesión en un registro, o "".</summary>
+    public string User(string host) => logins.Get(host)?.Split(':')[0] ?? "";
+
+    /// <summary>Comprueba las credenciales, como `docker login`, y las guarda si el registro las acepta.</summary>
+    public async Task LogInAsync(string host, string user, string password, CancellationToken ct)
+    {
+        var login = $"{user}:{password}";
+        await new Repository(new(host, "", "", ""), login).CheckLoginAsync(ct);
+        logins.Set(host, login);
+    }
+
+    /// <summary>Olvida las credenciales de un registro.</summary>
+    public void LogOut(string host) => logins.Set(host, null);
 }
 
 [JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true)]
@@ -60,18 +74,25 @@ public sealed partial class Repository
         "application/vnd.oci.image.manifest.v1+json, " +
         "application/vnd.docker.distribution.manifest.v2+json";
 
-    private readonly string config;
     private readonly ImageRef image;
+    private readonly string? login; // usuario:contraseña
     private readonly string baseUrl;
     private string authorization = "";
 
-    internal Repository(string config, ImageRef image)
+    /// <summary>Sin nombre, image es el registro en sí: solo sirve para CheckLoginAsync.</summary>
+    internal Repository(ImageRef image, string? login)
     {
-        (this.config, this.image) = (config, image);
+        (this.image, this.login) = (image, login);
         var host = image.Host == "docker.io" ? "registry-1.docker.io" : image.Host;
         // Como Docker: solo se admite un registro sin cifrar en el propio equipo.
         var local = Uri.TryCreate("http://" + host, UriKind.Absolute, out var u) && u.IsLoopback;
-        baseUrl = $"{(local ? "http" : "https")}://{host}/v2/{image.Name}/";
+        baseUrl = $"{(local ? "http" : "https")}://{host}/v2/{(image.Name == "" ? "" : image.Name + "/")}";
+    }
+
+    /// <summary>Falla si el registro no acepta las credenciales.</summary>
+    internal async Task CheckLoginAsync(CancellationToken ct)
+    {
+        using var res = await SendAsync(HttpMethod.Get, Url(""), ct);
     }
 
     /// <summary>
@@ -195,7 +216,6 @@ public sealed partial class Repository
     /// <summary>Obtiene el permiso que pide el registro en WWW-Authenticate.</summary>
     private async Task AuthorizeAsync(string challenge, CancellationToken ct)
     {
-        var login = Login();
         var basic = login == null ? "" : "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes(login));
         switch (challenge.Split(' ')[0].ToLowerInvariant())
         {
@@ -210,34 +230,21 @@ public sealed partial class Repository
         if (!Uri.TryCreate(p.GetValueOrDefault("realm"), UriKind.Absolute, out var realm) || realm.Host == "" ||
             realm.Scheme != Uri.UriSchemeHttps && realm.Scheme != new Uri(baseUrl).Scheme)
             throw new Failure("el registro indica un servidor de permisos no válido");
-        var query = "scope=" + Uri.EscapeDataString($"repository:{image.Name}:pull");
-        if (p.GetValueOrDefault("service") is { Length: > 0 } service) query += "&service=" + Uri.EscapeDataString(service);
-        var url = new UriBuilder(realm) { Query = realm.Query is "" or "?" ? query : realm.Query[1..] + "&" + query }.Uri;
+        var query = new List<string>();
+        if (realm.Query.Length > 1) query.Add(realm.Query[1..]);
+        if (image.Name != "") query.Add("scope=" + Uri.EscapeDataString($"repository:{image.Name}:pull"));
+        if (p.GetValueOrDefault("service") is { Length: > 0 } service) query.Add("service=" + Uri.EscapeDataString(service));
+        var url = new UriBuilder(realm) { Query = string.Join('&', query) }.Uri;
         using var res = await SendOnceAsync(HttpMethod.Get, url, "application/json", basic, ct);
         if (res.StatusCode != HttpStatusCode.OK) throw StatusFailure(res.StatusCode);
         var t = await ReadAsync(res, RegistryJson.Default.Permission, ct);
         authorization = "Bearer " + (string.IsNullOrEmpty(t.Token) ? t.AccessToken : t.Token);
     }
 
-    /// <summary>El usuario y la contraseña guardados para el registro (usuario:contraseña), o null.</summary>
-    private string? Login()
+    private Failure StatusFailure(HttpStatusCode code) => new(code switch
     {
-        try
-        {
-            var auths = JsonSerializer.Deserialize(File.ReadAllBytes(config), RegistryJson.Default.DockerConfig)?.Auths;
-            var saved = auths?.GetValueOrDefault(image.Host == "docker.io" ? "https://index.docker.io/v1/" : image.Host)?.Auth;
-            var login = Encoding.UTF8.GetString(Convert.FromBase64String(saved ?? ""));
-            return login.Contains(':') && !login.StartsWith(':') ? login : null;
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or FormatException)
-        {
-            return null;
-        }
-    }
-
-    private static Failure StatusFailure(HttpStatusCode code) => new(code switch
-    {
-        HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound => "la imagen no existe en el registro o falta permiso para verla",
+        HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound =>
+            image.Name == "" ? "el registro no acepta el usuario o el token" : "la imagen no existe en el registro o falta permiso para verla",
         HttpStatusCode.TooManyRequests => "se ha alcanzado el límite de consultas del registro",
         _ => $"el registro responde {(int)code}",
     });

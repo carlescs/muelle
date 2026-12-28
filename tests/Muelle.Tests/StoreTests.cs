@@ -71,7 +71,10 @@ public class StoreTests : Test
     public async Task Connects()
     {
         var url = await Postgres.UrlAsync(this);
-        await using (await Db.ConnectAsync(name => name == "MUELLE_DATABASE_URL" ? url : null, Ct)) { }
+        await using (await Db.ConnectAsync(name => name == "MUELLE_DATABASE_URL" ? url : null, Ct))
+        {
+            // Basta con que conecte.
+        }
         var e = await Assert.ThrowsAsync<Failure>(() => Db.ConnectAsync(name => name == "MUELLE_DATABASE_URL" ? "postgres://u:secreta@:x/" : null, Ct));
         Assert.DoesNotContain("secreta", e.Message);
         // Si Muelle se detiene mientras espera a la base de datos, deja de esperar.

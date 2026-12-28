@@ -55,28 +55,36 @@ public static partial class ConnectionSettings
         if (rest.IndexOf('/') is >= 0 and var s) (rest, path) = (rest[..s], rest[(s + 1)..]);
         if (rest.LastIndexOf('@') is >= 0 and var at)
         {
-            var user = rest[..at].Split(':', 2);
+            SetUser(b, rest[..at]);
             rest = rest[(at + 1)..];
-            if (user[0] != "") Set(b, "user", Uri.UnescapeDataString(user[0]));
-            if (user.Length > 1) Set(b, "password", Uri.UnescapeDataString(user[1]));
         }
-        if (rest != "")
-        {
-            foreach (var host in rest.Split(','))
-            {
-                // El puerto va detrás de los dos puntos, salvo que sean los de una IPv6.
-                var colon = host.LastIndexOf(':');
-                if (colon > host.LastIndexOf(']') && !ushort.TryParse(host.AsSpan(colon + 1), NumberStyles.None, CultureInfo.InvariantCulture, out _))
-                    throw new FormatException();
-            }
-            Set(b, "host", Uri.UnescapeDataString(rest));
-        }
+        if (rest != "") SetHosts(b, rest);
         if (path != "") Set(b, "dbname", Uri.UnescapeDataString(path));
         foreach (var pair in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
         {
             var kv = pair.Replace('+', ' ').Split('=', 2);
             Set(b, Uri.UnescapeDataString(kv[0]), kv.Length > 1 ? Uri.UnescapeDataString(kv[1]) : "");
         }
+    }
+
+    /// <summary>El usuario de una dirección y, tras los dos puntos, su contraseña.</summary>
+    private static void SetUser(NpgsqlConnectionStringBuilder b, string text)
+    {
+        var user = text.Split(':', 2);
+        if (user[0] != "") Set(b, "user", Uri.UnescapeDataString(user[0]));
+        if (user.Length > 1) Set(b, "password", Uri.UnescapeDataString(user[1]));
+    }
+
+    private static void SetHosts(NpgsqlConnectionStringBuilder b, string text)
+    {
+        foreach (var host in text.Split(','))
+        {
+            // El puerto va detrás de los dos puntos, salvo que sean los de una IPv6.
+            var colon = host.LastIndexOf(':');
+            if (colon > host.LastIndexOf(']') && !ushort.TryParse(host.AsSpan(colon + 1), NumberStyles.None, CultureInfo.InvariantCulture, out _))
+                throw new FormatException();
+        }
+        Set(b, "host", Uri.UnescapeDataString(text));
     }
 
     private static void ParsePairs(NpgsqlConnectionStringBuilder b, string text)
@@ -90,32 +98,39 @@ public static partial class ConnectionSettings
         if (end != text.Length) throw new FormatException();
     }
 
+    private static readonly Dictionary<string, Action<NpgsqlConnectionStringBuilder, string>> setters = new()
+    {
+        ["host"] = (b, v) => b.Host = v,
+        ["port"] = (b, v) => b.Port = Number(v),
+        ["dbname"] = (b, v) => b.Database = v,
+        ["database"] = (b, v) => b.Database = v,
+        ["user"] = (b, v) => b.Username = v,
+        ["password"] = (b, v) => b.Password = v,
+        ["sslmode"] = (b, v) => b.SslMode = Enum.Parse<SslMode>(v.Replace("-", ""), ignoreCase: true),
+        ["sslrootcert"] = (b, v) => b.RootCertificate = v,
+        ["sslcert"] = (b, v) => b.SslCertificate = v,
+        ["sslkey"] = (b, v) => b.SslKey = v,
+        ["sslpassword"] = (b, v) => b.SslPassword = v,
+        ["passfile"] = (b, v) => b.Passfile = v,
+        ["connect_timeout"] = (b, v) => b.Timeout = Number(v),
+        ["application_name"] = (b, v) => b.ApplicationName = v,
+        ["search_path"] = (b, v) => b.SearchPath = v,
+        ["target_session_attrs"] = (b, v) => b.TargetSessionAttributes = v,
+        ["pool_max_conns"] = (b, v) => b.MaxPoolSize = Number(v),
+        ["pool_min_conns"] = (b, v) => b.MinPoolSize = Number(v),
+    };
+
+    private static int Number(string value) => int.Parse(value, NumberStyles.None, CultureInfo.InvariantCulture);
+
     private static void Set(NpgsqlConnectionStringBuilder b, string key, string value)
     {
-        int Number() => int.Parse(value, NumberStyles.None, CultureInfo.InvariantCulture);
-        switch (key)
+        if (setters.TryGetValue(key, out var set))
         {
-            case "host": b.Host = value; break;
-            case "port": b.Port = Number(); break;
-            case "dbname" or "database": b.Database = value; break;
-            case "user": b.Username = value; break;
-            case "password": b.Password = value; break;
-            case "sslmode": b.SslMode = Enum.Parse<SslMode>(value.Replace("-", ""), ignoreCase: true); break;
-            case "sslrootcert": b.RootCertificate = value; break;
-            case "sslcert": b.SslCertificate = value; break;
-            case "sslkey": b.SslKey = value; break;
-            case "sslpassword": b.SslPassword = value; break;
-            case "passfile": b.Passfile = value; break;
-            case "connect_timeout": b.Timeout = Number(); break;
-            case "application_name": b.ApplicationName = value; break;
-            case "search_path": b.SearchPath = value; break;
-            case "target_session_attrs": b.TargetSessionAttributes = value; break;
-            case "pool_max_conns": b.MaxPoolSize = Number(); break;
-            case "pool_min_conns": b.MinPoolSize = Number(); break;
-            default: // cualquier otro es un parámetro de la sesión de PostgreSQL
-                var setting = new StringBuilder(b.Options).Append(" -c ").Append(key).Append('=');
-                b.Options = setting.Append(value.Replace("\\", "\\\\").Replace(" ", "\\ ")).ToString().TrimStart();
-                break;
+            set(b, value);
+            return;
         }
+        // Cualquier otro es un parámetro de la sesión de PostgreSQL.
+        var setting = new StringBuilder(b.Options).Append(" -c ").Append(key).Append('=');
+        b.Options = setting.Append(value.Replace("\\", "\\\\").Replace(" ", "\\ ")).ToString().TrimStart();
     }
 }

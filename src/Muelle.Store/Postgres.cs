@@ -14,7 +14,7 @@ namespace Muelle.Store;
 internal sealed partial class StoreJson : JsonSerializerContext;
 
 /// <summary>La base de datos cambió por otro lado.</summary>
-internal sealed class StaleException() : Exception("la base de datos cambió por otro lado");
+public sealed class StaleException() : Exception("la base de datos cambió por otro lado");
 
 public sealed partial class StateStore
 {
@@ -82,6 +82,10 @@ public sealed partial class StateStore
                         Images = JsonSerializer.Deserialize(r.GetString(10), StoreJson.Default.DictionaryStringString)!, Error = r.GetString(11),
                         Created = r.GetDateTime(12), Started = r.Time(13), Finished = r.Time(14),
                     }, ct);
+                st.Telemetry = (await c.QueryAsync("SELECT enabled, endpoint, http, headers FROM telemetry", r => new TelemetrySettings
+                {
+                    Enabled = r.GetBoolean(0), Endpoint = r.GetString(1), Http = r.GetBoolean(2), Headers = r.GetString(3),
+                }, ct))[0];
                 return (st, rev);
             }, ct, IsolationLevel.RepeatableRead);
         }
@@ -116,41 +120,58 @@ public sealed partial class StateStore
             if (await c.ExecAsync("UPDATE meta SET revision = revision + 1, next_deployment = $2 WHERE revision = $1", ct, revision, next.NextId) != 1)
                 throw new StaleException();
             await using var batch = new NpgsqlBatch(c);
-            if (goneDeployments.Length > 0) batch.Add("DELETE FROM deployments WHERE id = ANY($1)", goneDeployments);
-            if (goneStacks.Length > 0) batch.Add("DELETE FROM stacks WHERE name = ANY($1)", (object)goneStacks);
-            if (goneRepos.Length > 0) batch.Add("DELETE FROM repos WHERE id = ANY($1)", (object)goneRepos);
-            foreach (var r in repos)
+            Delete(batch, "DELETE FROM deployments WHERE id = ANY($1)", goneDeployments);
+            Delete(batch, "DELETE FROM stacks WHERE name = ANY($1)", goneStacks);
+            Delete(batch, "DELETE FROM repos WHERE id = ANY($1)", goneRepos);
+            foreach (var r in repos) Put(batch, r);
+            foreach (var x in stacks) Put(batch, x);
+            foreach (var d in deployments) Put(batch, d);
+            if (next.Telemetry != prev.Telemetry)
             {
-                batch.Add("""
-                    INSERT INTO repos (id, url, branch, token, hook_secret, head, last_check, last_error)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-                    ON CONFLICT (id) DO UPDATE SET url = excluded.url, branch = excluded.branch, token = excluded.token,
-                    hook_secret = excluded.hook_secret, head = excluded.head, last_check = excluded.last_check, last_error = excluded.last_error
-                    """, r.Id, r.Url, r.Branch, r.Token, r.HookSecret, r.Head, r.LastCheck == default ? null : r.LastCheck, Text(r.LastError));
-            }
-            foreach (var x in stacks)
-            {
-                batch.Add("""
-                    INSERT INTO stacks (name, repo_id, file, env, tag_var, auto_deploy, hook_secret, head_tree)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-                    ON CONFLICT (name) DO UPDATE SET repo_id = excluded.repo_id, file = excluded.file, env = excluded.env,
-                    tag_var = excluded.tag_var, auto_deploy = excluded.auto_deploy, hook_secret = excluded.hook_secret, head_tree = excluded.head_tree
-                    """, x.Name, x.RepoId, x.File, Text(x.Env), x.TagVar, x.AutoDeploy, x.HookSecret, x.HeadTree);
-            }
-            foreach (var d in deployments)
-            {
-                batch.Add("""
-                    INSERT INTO deployments (id, stack, status, trigger, username, commit_sha, message, tree, tag, rollback_of, images, error,
-                    created_at, started_at, finished_at)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::text::jsonb, $12, $13, $14, $15)
-                    ON CONFLICT (id) DO UPDATE SET status = excluded.status, trigger = excluded.trigger, commit_sha = excluded.commit_sha,
-                    message = excluded.message, tree = excluded.tree, tag = excluded.tag, images = excluded.images, error = excluded.error,
-                    started_at = excluded.started_at, finished_at = excluded.finished_at
-                    """, d.Id, d.Stack, d.Status.ToString().ToLowerInvariant(), d.Trigger, d.User, d.Commit, Text(d.Message), d.Tree, d.Tag, d.RollbackOf,
-                    JsonSerializer.Serialize(d.Images, StoreJson.Default.DictionaryStringString), Text(d.Error), d.Created, d.Started, d.Finished);
+                batch.Add("UPDATE telemetry SET enabled = $1, endpoint = $2, http = $3, headers = $4",
+                    next.Telemetry.Enabled, next.Telemetry.Endpoint, next.Telemetry.Http, next.Telemetry.Headers);
             }
             if (batch.BatchCommands.Count > 0) await batch.ExecuteNonQueryAsync(ct);
         }, ct);
+    }
+
+    private static void Delete(NpgsqlBatch batch, string sql, Array keys)
+    {
+        if (keys.Length > 0) batch.Add(sql, keys);
+    }
+
+    // Añaden a batch lo que crea o actualiza una fila.
+    private static void Put(NpgsqlBatch batch, Repo r)
+    {
+        batch.Add("""
+            INSERT INTO repos (id, url, branch, token, hook_secret, head, last_check, last_error)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            ON CONFLICT (id) DO UPDATE SET url = excluded.url, branch = excluded.branch, token = excluded.token,
+            hook_secret = excluded.hook_secret, head = excluded.head, last_check = excluded.last_check, last_error = excluded.last_error
+            """, r.Id, r.Url, r.Branch, r.Token, r.HookSecret, r.Head, r.LastCheck == default ? null : r.LastCheck, Text(r.LastError));
+    }
+
+    private static void Put(NpgsqlBatch batch, Stack x)
+    {
+        batch.Add("""
+            INSERT INTO stacks (name, repo_id, file, env, tag_var, auto_deploy, hook_secret, head_tree)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            ON CONFLICT (name) DO UPDATE SET repo_id = excluded.repo_id, file = excluded.file, env = excluded.env,
+            tag_var = excluded.tag_var, auto_deploy = excluded.auto_deploy, hook_secret = excluded.hook_secret, head_tree = excluded.head_tree
+            """, x.Name, x.RepoId, x.File, Text(x.Env), x.TagVar, x.AutoDeploy, x.HookSecret, x.HeadTree);
+    }
+
+    private static void Put(NpgsqlBatch batch, Deployment d)
+    {
+        batch.Add("""
+            INSERT INTO deployments (id, stack, status, trigger, username, commit_sha, message, tree, tag, rollback_of, images, error,
+            created_at, started_at, finished_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::text::jsonb, $12, $13, $14, $15)
+            ON CONFLICT (id) DO UPDATE SET status = excluded.status, trigger = excluded.trigger, commit_sha = excluded.commit_sha,
+            message = excluded.message, tree = excluded.tree, tag = excluded.tag, images = excluded.images, error = excluded.error,
+            started_at = excluded.started_at, finished_at = excluded.finished_at
+            """, d.Id, d.Stack, d.Status.ToString().ToLowerInvariant(), d.Trigger, d.User, d.Commit, Text(d.Message), d.Tree, d.Tag, d.RollbackOf,
+            JsonSerializer.Serialize(d.Images, StoreJson.Default.DictionaryStringString), Text(d.Error), d.Created, d.Started, d.Finished);
     }
 
     /// <summary>

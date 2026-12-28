@@ -7,6 +7,7 @@ using Muelle.Docker;
 using Muelle.Git;
 using Muelle.Server;
 using Muelle.Store;
+using Muelle.Telemetry;
 using Muelle.Updates;
 
 namespace Muelle;
@@ -46,7 +47,8 @@ internal sealed class App(Func<string, string?> environment, TextWriter output)
     {
         await using var db = await Db.ConnectAsync(environment, ct);
         var password = await new AuthService(db).ResetAsync(username, ct);
-        await output.WriteLineAsync($"Nueva contraseña de {username}: {password}");
+        // Ya está cambiada: hay que enseñarla aunque se cancele.
+        await output.WriteLineAsync($"Nueva contraseña de {username}: {password}".AsMemory(), CancellationToken.None);
     }
 
     private async Task ServeAsync(CancellationToken stop)
@@ -59,6 +61,9 @@ internal sealed class App(Func<string, string?> environment, TextWriter output)
         var store = await StateStore.OpenAsync(dir, db, stop);
         var users = new AuthService(db);
         await users.PrepareSetupAsync(Setting("MUELLE_PASSWORD", ""), stop);
+        // Lo último en cerrarse, para enviar también lo que pase al apagar.
+        await using var telemetry = new TelemetryExporter(store);
+        telemetry.Refresh();
         var commands = new Commands(dir, SearchPath);
         var docker = new DockerClient(dir, commands);
         var engine = new DeployEngine(store, new GitClient(dir, "http:https", commands), docker);
@@ -66,8 +71,8 @@ internal sealed class App(Func<string, string?> environment, TextWriter output)
 
         // También se apaga todo si falla una parte.
         using var ending = CancellationTokenSource.CreateLinkedTokenSource(stop);
-        var server = new HttpServer(engine, users, updates, ending.Token) { Warning = await docker.MountWarningAsync(stop) };
-        if (server.Warning != "") Log.Print("AVISO: " + server.Warning);
+        var server = new HttpServer(engine, users, updates, telemetry, ending.Token) { Warning = await docker.MountWarningAsync(stop) };
+        if (server.Warning != "") Log.Warn("AVISO: " + server.Warning);
 
         // Dos puertos: el de webhooks se puede publicar en internet sin exponer la interfaz.
         await using var ui = server.UI(UIPort, blockPeers: Setting("MUELLE_BLOCK_CONTAINERS", "") == "true");

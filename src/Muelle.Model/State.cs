@@ -11,9 +11,12 @@ public sealed class State
     /// <summary>Por orden de creación.</summary>
     public List<Deployment> Deployments { get; set => field = value ?? []; } = [];
 
+    public TelemetrySettings Telemetry { get; set => field = value ?? new(); } = new();
+
     public State Clone() => new()
     {
         NextId = NextId,
+        Telemetry = Telemetry, // es inmutable
         Repos = [.. Repos.Select(x => x.Clone())],
         Stacks = [.. Stacks.Select(x => x.Clone())],
         Deployments = [.. Deployments.Select(x => x.Clone())],

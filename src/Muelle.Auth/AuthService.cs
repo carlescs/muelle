@@ -60,7 +60,7 @@ public sealed partial class AuthService(Db db)
         if (password == "")
         {
             password = RandomHex(12);
-            Log.Print("Muelle no tiene usuarios. Abre la web y usa esta contraseña inicial: " + password);
+            Log.PrintSecret("Muelle no tiene usuarios. Abre la web y usa esta contraseña inicial: " + password);
         }
         else
         {
@@ -146,7 +146,7 @@ public sealed partial class AuthService(Db db)
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
         {
-            Log.Print("comprobando la sesión: " + e.Message);
+            Log.Warn("comprobando la sesión: " + e.Message);
             throw new UserError(ErrorKind.Unavailable, "La base de datos no responde");
         }
     }

@@ -16,7 +16,7 @@ internal sealed partial class Root : IDisposable
     private Root(SafeFileHandle root) => this.root = root;
 
     /// <summary>Abre la carpeta. Lanza FileNotFoundException si no existe.</summary>
-    public static Root Open(string dir) => new(Native.Open(null, dir, Native.Directory, dir));
+    public static Root Open(string dir) => new(Native.OpenAt(null, dir, Native.Directory, dir));
 
     public void Dispose() => root.Dispose();
 
@@ -67,7 +67,10 @@ internal sealed partial class Root : IDisposable
             using var parent = Resolve(cut < 0 ? "." : name[..cut], Native.Directory);
             Native.Unlink(parent, name[(cut + 1)..], name);
         }
-        catch (FileNotFoundException) { }
+        catch (FileNotFoundException)
+        {
+            // Ya no estaba.
+        }
     }
 
     private SafeFileHandle Resolve(string name, int flags)
@@ -83,29 +86,39 @@ internal sealed partial class Root : IDisposable
                 var part = pending.Count > 0 ? pending.Pop() : ".";
                 if (part == "..")
                 {
-                    if (dirs.Count == 0) throw Escapes(name);
-                    dirs.Pop().Dispose();
+                    Leave(dirs, name);
                     continue;
                 }
                 var here = dirs.Count > 0 ? dirs.Peek() : root;
-                var last = pending.Count == 0;
                 if (Native.ReadLink(here, part) is { } target)
                 {
-                    if (target.StartsWith('/')) throw Escapes(name);
-                    if (++links > MaxLinks) throw new IOException($"demasiados enlaces simbólicos en {name}");
-                    Push(pending, target);
+                    Follow(pending, target, ++links, name);
                     continue;
                 }
                 // Si entretanto alguien lo cambia por un enlace, NoFollow hace que falle.
-                var f = Native.Open(here, part, last ? flags : Native.Directory, name);
-                if (last) return f;
-                dirs.Push(f);
+                if (pending.Count == 0) return Native.OpenAt(here, part, flags, name);
+                dirs.Push(Native.OpenAt(here, part, Native.Directory, name));
             }
         }
         finally
         {
             foreach (var d in dirs) d.Dispose();
         }
+    }
+
+    /// <summary>Sube a la carpeta anterior, sin pasar de la raíz.</summary>
+    private static void Leave(Stack<SafeFileHandle> dirs, string name)
+    {
+        if (!dirs.TryPop(out var dir)) throw Escapes(name);
+        dir.Dispose();
+    }
+
+    /// <summary>Sigue por donde lleva un enlace; links son los que se han seguido, contando este.</summary>
+    private static void Follow(Stack<string> pending, string target, int links, string name)
+    {
+        if (target.StartsWith('/')) throw Escapes(name);
+        if (links > MaxLinks) throw new IOException($"demasiados enlaces simbólicos en {name}");
+        Push(pending, target);
     }
 
     private static void Push(Stack<string> pending, string path)
@@ -130,7 +143,7 @@ internal sealed partial class Root : IDisposable
 
         private const int CurrentDirectory = -100, NoEntry = 2, OwnerReadWrite = 0b110_000_000;
 
-        public static SafeFileHandle Open(SafeFileHandle? dir, string part, int flags, string name)
+        public static SafeFileHandle OpenAt(SafeFileHandle? dir, string part, int flags, string name)
         {
             // La raíz la elige Muelle, no el repositorio: esa sí puede ser un enlace.
             var follow = dir == null ? 0 : noFollow;

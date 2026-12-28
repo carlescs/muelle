@@ -78,3 +78,15 @@ public sealed class Deployment
         return d;
     }
 }
+
+/// <summary>A dónde se envía la telemetría de Muelle, con OpenTelemetry. Desactivada mientras nadie la configure.</summary>
+public sealed record TelemetrySettings
+{
+    public bool Enabled { get; init; }
+    /// <summary>La dirección del colector, sin la ruta de cada señal.</summary>
+    public string Endpoint { get; init; } = "";
+    /// <summary>OTLP sobre HTTP, con protobuf, en vez de sobre gRPC.</summary>
+    public bool Http { get; init; }
+    /// <summary>Cabeceras que se añaden a cada envío, una por línea: "Nombre: valor". Pueden llevar credenciales.</summary>
+    public string Headers { get; init; } = "";
+}

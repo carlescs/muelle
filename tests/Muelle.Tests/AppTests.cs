@@ -94,8 +94,20 @@ public class AppTests : Test
             await ui.ExpectAsync(200, Site.From(Site.Origin), "POST", "/api/login/passkey", d.Get(challenge));
         }
         Assert.Contains("lastUsed", await ui.ExpectAsync(200, admin, "GET", "/api/me/passkeys"));
-        await ui.ExpectAsync(200, admin, "GET", "/api/state");
+        // Lee un repositorio: comprueba que puede ejecutar programas, aunque el núcleo sea antiguo.
+        var token = Fixture.Secret("token");
+        var repo = await (await Source.CreateAsync(this, new() { ["a/compose.yaml"] = "services: {}" })).ServeAsync(token);
+        await ui.ExpectAsync(200, admin, "POST", "/api/repos", $$"""{"url":"{{repo}}","token":"{{token}}"}""");
+        Assert.Contains(repo, await ui.ExpectAsync(200, admin, "GET", "/api/state"));
         await ui.ExpectAsync(200, null, "GET", "/");
+        // La telemetría, con los dos protocolos. Lo pendiente se envía al apagar.
+        var rpc = await FakeCollector.StartAsync(this, http: false);
+        Assert.Contains("\"problem\":\"\"", await ui.ExpectAsync(200, admin, "PUT", "/api/settings/telemetry", $$"""{"enabled":true,"endpoint":"{{rpc.Url}}"}"""));
+        await ui.ExpectAsync(200, admin, "GET", "/api/state");
+        var collector = await FakeCollector.StartAsync(this, http: true);
+        Assert.Contains("\"problem\":\"\"", await ui.ExpectAsync(200, admin, "PUT", "/api/settings/telemetry", $$"""{"enabled":true,"http":true,"endpoint":"{{collector.Url}}"}"""));
+        await UntilAsync("no llegan las trazas por gRPC", () => rpc.Received("traces").Contains("/api/state"));
+        await ui.ExpectAsync(200, admin, "GET", "/api/users");
 
         // Con los puertos ocupados, un segundo Muelle termina en vez de quedarse a medias.
         await using (var second = start([]))
@@ -107,6 +119,8 @@ public class AppTests : Test
 
         muelle.Stop();
         Assert.Equal(0, (await muelle.EndAsync()).Code);
+        Assert.Contains("/api/users", collector.Received("traces"));
+        Assert.Contains("http.server.request.duration", collector.Received("metrics"));
     }
 
     /// <summary>Una ejecución de Muelle.</summary>
@@ -151,7 +165,7 @@ public class AppTests : Test
         public override async ValueTask DisposeAsync()
         {
             await stop.CancelAsync();
-            await ((Task)run).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            await run.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             stop.Dispose();
         }
     }

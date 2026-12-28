@@ -52,7 +52,7 @@ sudo docker logs muelle
 | --- | --- |
 | Lector | Ver el estado y el historial |
 | Operador | Además, desplegar, volver atrás, simular y leer los registros de despliegue y los logs de los contenedores |
-| Administrador | Además, gestionar stacks, variables, secretos, repositorios y usuarios |
+| Administrador | Además, gestionar stacks, variables, secretos, repositorios, usuarios y telemetría |
 
 Cada uno cambia su contraseña en su cuenta. Si pierdes la de un administrador, esto genera una nueva y retira sus llaves de acceso (cambia `admin` por su nombre de usuario):
 
@@ -133,8 +133,12 @@ Ten en cuenta que:
 
 ### Imágenes privadas
 
+Para usar imágenes privadas de ghcr.io, un administrador inicia sesión en **Ajustes › Imágenes** con su usuario de GitHub y un token *classic* con permiso `read:packages` (ghcr.io no admite los *fine-grained*). Muelle comprueba las credenciales antes de guardarlas y las usa para desplegar y para buscar actualizaciones.
+
+Para otros registros, por SSH:
+
 ```bash
-sudo docker exec -it -e HOME=/volume1/docker/muelle/data/home muelle docker login ghcr.io
+sudo docker exec -it -e HOME=/volume1/docker/muelle/data/home muelle docker login registro.ejemplo.com
 ```
 
 ## Actualizaciones de imágenes
@@ -155,6 +159,21 @@ No se comprueban las imágenes construidas en el NAS ni las que quedan fijadas p
 
 Si no se sabe qué versión está en marcha, se enseñan las cinco últimas. GitHub admite 60 consultas por hora sin identificarse; para tener más, o para leer repositorios privados, pon en `.env` un token en `MUELLE_GITHUB_TOKEN`.
 
+## Telemetría
+
+Muelle puede enviar sus trazas, sus métricas y su registro a un [colector de OpenTelemetry](https://opentelemetry.io/docs/collector/). Está desactivado: un administrador lo activa en **Ajustes › Telemetría** con la dirección del colector, y se aplica sin reiniciar.
+
+- **Dirección y protocolo:** `http://otel-collector:4317` con gRPC o `http://otel-collector:4318` con HTTP. En HTTP, Muelle añade `/v1/traces`, `/v1/metrics` y `/v1/logs`. El contenedor de Muelle debe compartir una red con el colector.
+- **Cabeceras**, si el colector pide credenciales. No se vuelven a mostrar, y hay que escribirlas de nuevo si cambia la dirección.
+
+Al guardar, Muelle prueba el colector y enseña el error si no acepta los envíos. Si más tarde deja de responder, lo indican esa página y el registro; lo que no se puede enviar se pierde, y los despliegues no se ven afectados.
+
+| Señal | Qué contiene |
+| --- | --- |
+| Trazas | Cada despliegue, con sus pasos de Git y Compose, las comprobaciones de Git y de imágenes, las peticiones HTTP y las consultas a PostgreSQL, sin sus valores |
+| Métricas | `muelle.deployment.duration`, por stack, origen y resultado; y las de HTTP, PostgreSQL y .NET |
+| Registro | Lo mismo que `docker logs muelle`, salvo la contraseña inicial. No incluye la salida de los despliegues |
+
 ## Webhooks
 
 Van en un puerto aparte (8081) que no incluye la web. Para publicarlos con Traefik, pon en `.env` `MUELLE_PUBLIC_HOOKS=true` y `MUELLE_HOOKS_HOST=muelle-hooks.tudominio`. Sin webhooks, Git se sondea cada 2 minutos y no hace falta abrir nada.
@@ -173,7 +192,7 @@ El tag llega al compose en la variable que elijas en el stack (`LYDIUS_VERSION`,
 ## Seguridad
 
 - Muelle usa el socket de Docker: quien entre en la web, o pueda escribir en un repositorio con despliegue automático, controla el NAS. No publiques el puerto 8085 en internet.
-- El token de Git, las variables y los secretos se guardan sin cifrar en la base de datos. Protege sus copias de seguridad. Las contraseñas de los usuarios se guardan con Argon2id.
+- El token de Git, las variables, los secretos y las cabeceras de la telemetría se guardan sin cifrar en la base de datos. Protege sus copias de seguridad. Las credenciales de los registros de imágenes tampoco se cifran: están en `home/.docker/config.json`, en la carpeta de datos. Las contraseñas de los usuarios se guardan con Argon2id.
 - Si tu proxy no es un contenedor, `MUELLE_BLOCK_CONTAINERS=true` cierra la interfaz a los demás contenedores de sus redes. Con Traefik, déjalo en `false`.
 - Con token, Git no sigue redirecciones, para no entregarlo a otro servidor. Usa la URL definitiva del repositorio (en GitLab, acabada en `.git`).
 - Los compose no pueden usar `provider` ni `include` remotos (`oci://` o Git): ejecutarían o traerían código ajeno al repositorio, incluso al simular.
@@ -239,13 +258,14 @@ src/
   Muelle.Command/  entorno con el que se ejecutan
   Muelle.Registry/ consultas a los registros de imágenes
   Muelle.Updates/  imágenes nuevas y notas de versión
+  Muelle.Telemetry/ envío a un colector de OpenTelemetry
   Muelle.Deploy/   cola, despliegue, vuelta atrás y vigilancia de Git
   Muelle.Server/   rutas HTTP, webhooks e interfaz (static/)
 tests/             pruebas y sus utilidades comunes (Testkit/)
 web/               fuente de los estilos (Tailwind)
 ```
 
-Las dependencias van en un solo sentido: `Server` → `Deploy` → `Store`, `Git`, `Docker` → `Model`, y `Server` → `Updates` → `Store`, `Docker`, `Registry`; `Events` no depende de ninguno. Para cambiar la base de datos, añade otro fichero `.sql`; no edites los ya publicados.
+Las dependencias van en un solo sentido: `Server` → `Deploy` → `Store`, `Git`, `Docker` → `Model`, `Server` → `Updates` → `Store`, `Docker`, `Registry`, `Server` → `Registry`, y `Server` → `Telemetry` → `Store`; `Events` no depende de ninguno. Para cambiar la base de datos, añade otro fichero `.sql`; no edites los ya publicados.
 
 ## Desarrollo
 
