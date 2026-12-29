@@ -1,16 +1,17 @@
+using System.Security.Cryptography;
 using Microsoft.AspNetCore.Http;
 
 namespace Muelle.Server;
 
-/// <summary>Los ficheros de la interfaz, incrustados en el programa.</summary>
+/// <summary>Los ficheros de la interfaz, incrustados en el programa. Los genera web/.</summary>
 internal static class StaticFiles
 {
-    private static readonly Dictionary<string, (byte[] Content, string Type)> files = Load();
+    private static readonly Dictionary<string, (byte[] Content, string Type, string Tag)> files = Load();
 
-    private static Dictionary<string, (byte[], string)> Load()
+    private static Dictionary<string, (byte[], string, string)> Load()
     {
         const string prefix = "static/";
-        var found = new Dictionary<string, (byte[], string)>();
+        var found = new Dictionary<string, (byte[], string, string)>();
         var assembly = typeof(StaticFiles).Assembly;
         foreach (var name in assembly.GetManifestResourceNames().Where(n => n.StartsWith(prefix, StringComparison.Ordinal)))
         {
@@ -23,8 +24,9 @@ internal static class StaticFiles
                 ".css" => "text/css; charset=utf-8",
                 ".js" => "text/javascript; charset=utf-8",
                 ".svg" => "image/svg+xml",
+                ".txt" => "text/plain; charset=utf-8",
                 _ => "application/octet-stream",
-            });
+            }, $"\"{Convert.ToHexStringLower(SHA256.HashData(content))}\"");
         }
         return found;
     }
@@ -35,6 +37,15 @@ internal static class StaticFiles
         if (!files.TryGetValue(path == "" ? "index.html" : path, out var file))
         {
             await c.Response.TextAsync(StatusCodes.Status404NotFound, "404 page not found");
+            return;
+        }
+        // El navegador lo guarda, pero pregunta siempre: los nombres no cambian al actualizar Muelle.
+        c.Response.Headers.CacheControl = "no-cache";
+        c.Response.Headers.ETag = file.Tag;
+        // Un proxy que comprime la respuesta convierte la etiqueta en débil.
+        if (c.Request.Headers.IfNoneMatch.ToString().Contains(file.Tag, StringComparison.Ordinal))
+        {
+            c.Response.StatusCode = StatusCodes.Status304NotModified;
             return;
         }
         c.Response.ContentType = file.Type;

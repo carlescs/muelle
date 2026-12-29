@@ -1,0 +1,34 @@
+import { Service, inject } from '@angular/core';
+import { Router } from '@angular/router';
+import { Api } from '../core/api';
+import { Live } from '../core/live';
+import { Deployment } from '../core/models';
+
+export const isActive = (d: Deployment | null | undefined): boolean =>
+  d?.status === 'queued' || d?.status === 'running';
+
+/** El commit y el tag. */
+export const versionOf = (d: Deployment): string => joined(d.commit?.slice(0, 7), d.tag);
+
+/** Une con puntos lo que no esté vacío. */
+export const joined = (...parts: (string | undefined | false)[]): string =>
+  parts.filter(Boolean).join(' · ');
+
+export const updateCount = (n: number): string => {
+  if (n === 0) return '';
+  return n === 1 ? '1 actualización de imagen' : `${n} actualizaciones de imágenes`;
+};
+
+@Service()
+export class Deployer {
+  private readonly api = inject(Api);
+  private readonly live = inject(Live);
+  private readonly router = inject(Router);
+
+  /** Pide un despliegue y lleva a la página del stack, donde se ve su registro. */
+  async deploy(stack: string, options: { rollbackOf?: number } = {}): Promise<void> {
+    await this.api.post(`/api/stacks/${stack}/deploy`, options);
+    this.live.refresh();
+    await this.router.navigate(['/stack', stack]);
+  }
+}
