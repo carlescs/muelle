@@ -30,11 +30,7 @@ public static class Http
         var first = url;
         for (var hops = 0; ; hops++)
         {
-            using var req = new HttpRequestMessage(method, url);
-            req.Headers.TryAddWithoutValidation("Accept", accept);
-            req.Headers.TryAddWithoutValidation("User-Agent", "muelle");
-            if (authorization != "" && SameServer(first, url)) req.Headers.TryAddWithoutValidation("Authorization", authorization);
-            if (json != null) req.Content = new ByteArrayContent(json) { Headers = { ContentType = new("application/json") } };
+            using var req = Request(method, url, accept, SameServer(first, url) ? authorization : "", json);
             HttpResponseMessage res;
             try
             {
@@ -53,6 +49,16 @@ public static class Http
                 throw new Common.Failure($"{who} redirige a una dirección no válida");
             url = next;
         }
+    }
+
+    private static HttpRequestMessage Request(HttpMethod method, Uri url, string accept, string authorization, byte[]? json)
+    {
+        var req = new HttpRequestMessage(method, url);
+        req.Headers.TryAddWithoutValidation("Accept", accept);
+        req.Headers.TryAddWithoutValidation("User-Agent", "muelle");
+        if (authorization != "") req.Headers.TryAddWithoutValidation("Authorization", authorization);
+        if (json != null) req.Content = new ByteArrayContent(json) { Headers = { ContentType = new("application/json") } };
+        return req;
     }
 
     private static bool SameServer(Uri a, Uri b) => a.Scheme == b.Scheme && a.Authority == b.Authority;

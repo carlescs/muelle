@@ -155,7 +155,7 @@ describe('StackPage', () => {
     sent.flush({ number: 7, url, existing: false });
     await settle();
     expect(page.querySelector('[aria-label^="Crear PR"]')).toBeNull();
-    expect(page.querySelectorAll(`a[href="${url}"]`).length).toBe(2);
+    expect(page.querySelectorAll(`a[href="${url}"]`)).toHaveLength(2);
   });
 
   it('actualiza un solo servicio y no lo ofrece mientras está en marcha', async () => {

@@ -9,7 +9,7 @@ namespace Muelle.Tests;
 
 public class PullRequestTests : Test
 {
-    private const string Compose = "# image: web:1.0\nx-base: &base\n  image: HOST/web:1.0 # la buena\nservices:\n  app:\n    <<: *base\n  otra:\n    image: \"HOST/web:1.0\"\n  vieja:\n    image: HOST/web:0.9\n";
+    private const string Original = "# image: web:1.0\nx-base: &base\n  image: HOST/web:1.0 # la buena\nservices:\n  app:\n    <<: *base\n  otra:\n    image: \"HOST/web:1.0\"\n  vieja:\n    image: HOST/web:0.9\n";
     private const string Digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
     /// <summary>Imita lo que Muelle usa de GitHub, y de un registro con la versión 1.1 de la imagen web.</summary>
@@ -37,7 +37,11 @@ public class PullRequestTests : Test
             var call = $"{c.Request.Method} {path}";
             Calls.Add(call);
             Assert.Equal("Bearer secreto", c.Request.Headers.Authorization);
-            if (c.Request.Method == "POST") Sent[path] = JsonElement.Parse(await new StreamReader(c.Request.Body).ReadToEndAsync());
+            if (c.Request.Method == "POST")
+            {
+                using var sent = new StreamReader(c.Request.Body);
+                Sent[path] = JsonElement.Parse(await sent.ReadToEndAsync());
+            }
             var (status, body) = Fail.TryGetValue(call, out var fail) ? fail : Answer(call);
             c.Response.StatusCode = status;
             await c.Response.WriteAsync(body);
@@ -68,7 +72,7 @@ public class PullRequestTests : Test
         var gitHub = new FakeGitHub();
         var url = await WebServer.StartAsync(this, gitHub.HandleAsync);
         var host = url["http://".Length..];
-        gitHub.Compose = Compose.Replace("HOST", host);
+        gitHub.Compose = Original.Replace("HOST", host);
         var f = await Fixture.CreateAsync(this, new() { ["a/compose.yaml"] = Sleeper }, ["a"]);
         await f.FakeDockerAsync("""
             case "$1 $2" in
