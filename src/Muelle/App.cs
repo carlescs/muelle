@@ -34,7 +34,8 @@ internal sealed class App(Func<string, string?> environment, TextWriter output)
         [] => ServeAsync(stop),
         ["healthcheck"] => HealthcheckAsync(stop),
         ["reset-password", var username] => ResetPasswordAsync(username, stop),
-        _ => throw new Failure("uso: muelle [healthcheck | reset-password <usuario>]"),
+        ["forget-secrets"] => ForgetSecretsAsync(stop),
+        _ => throw new Failure("uso: muelle [healthcheck | reset-password <usuario> | forget-secrets]"),
     };
 
     private static async Task HealthcheckAsync(CancellationToken ct)
@@ -52,11 +53,20 @@ internal sealed class App(Func<string, string?> environment, TextWriter output)
         await output.WriteLineAsync($"Nueva contraseña de {username}: {password}".AsMemory(), CancellationToken.None);
     }
 
+    private string DataDir() => Path.TrimEndingDirectorySeparator(Path.GetFullPath(Setting("MUELLE_DATA_DIR", "/volume1/docker/muelle")));
+
+    private async Task ForgetSecretsAsync(CancellationToken ct)
+    {
+        await using var db = await Db.ConnectAsync(environment, ct);
+        await StateStore.ForgetSecretsAsync(DataDir(), db, ct);
+        await output.WriteLineAsync("Secretos olvidados. Reinicia Muelle y vuelve a escribir los tokens, las variables y los avisos.".AsMemory(), CancellationToken.None);
+    }
+
     private async Task ServeAsync(CancellationToken stop)
     {
         var every = Interval("MUELLE_POLL_INTERVAL", "2m", TimeSpan.FromSeconds(10), "10s, por ejemplo 2m");
         var updatesEvery = Interval("MUELLE_UPDATE_INTERVAL", "6h", TimeSpan.FromMinutes(15), "15m, por ejemplo 6h");
-        var dir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Setting("MUELLE_DATA_DIR", "/volume1/docker/muelle")));
+        var dir = DataDir();
 
         await using var db = await Db.ConnectAsync(environment, stop);
         var store = await StateStore.OpenAsync(dir, db, stop);

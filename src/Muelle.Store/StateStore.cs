@@ -14,6 +14,7 @@ namespace Muelle.Store;
 public sealed partial class StateStore
 {
     private readonly Db db;
+    private SecretBox secrets = null!; // lo pone UnlockAsync al abrir
     private readonly SemaphoreSlim writing = new(1); // una escritura a la vez; protege revision
     private long revision; // revisión de la base de datos a la que corresponde state
     private volatile State state = new(); // nunca se modifica: se sustituye entero
@@ -44,7 +45,7 @@ public sealed partial class StateStore
         {
             throw new Failure("preparando la base de datos: " + e.Message, e);
         }
-        await s.LoadAsync(ct);
+        await s.UnlockAsync(ct);
         await s.ImportJsonAsync(ct);
         // Lo que estaba en cola se conserva; lo que estaba a medias no se sabe cómo acabó.
         await s.UpdateAsync(st =>
@@ -56,6 +57,36 @@ public sealed partial class StateStore
             }
         });
         return s;
+    }
+
+    /// <summary>Carga el estado con la clave de los secretos. La primera vez la crea y cifra lo que haya.</summary>
+    private async Task UnlockAsync(CancellationToken ct)
+    {
+        var check = await KeyCheckAsync(db, ct);
+        var box = SecretBox.Read(Dir);
+        if (check != "")
+        {
+            if (box?.Matches(check) != true)
+            {
+                var what = box == null ? "falta" : "no es la clave de esta base de datos";
+                throw new Failure($"los secretos están cifrados y {SecretBox.KeyPath(Dir)} {what}. Recupera ese fichero de una copia de " +
+                    "seguridad o, si se ha perdido, ejecuta `muelle forget-secrets` y vuelve a escribir los tokens y las variables");
+            }
+            secrets = box;
+            await LoadAsync(box, ct);
+            return;
+        }
+        await LoadAsync(null, ct);
+        secrets = box ?? SecretBox.Create(Dir);
+        try
+        {
+            await SaveAsync(secrets, new(), state, ct, secrets.Mark());
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            throw new Failure("cifrando los secretos: " + e.Message, e);
+        }
+        revision++;
     }
 
     /// <summary>Recupera el estado de la primera versión, que usaba state.json.</summary>
@@ -108,12 +139,12 @@ public sealed partial class StateStore
                 var removed = next.Prune();
                 try
                 {
-                    await SaveAsync(next, limit.Token);
+                    await SaveAsync(secrets, state, next, limit.Token);
                 }
                 catch (StaleException) when (!retry)
                 {
                     // Una escritura anterior se confirmó sin que llegáramos a saberlo.
-                    await LoadAsync(limit.Token);
+                    await LoadAsync(secrets, limit.Token);
                     continue;
                 }
                 catch (Exception e)
