@@ -28,6 +28,23 @@
   @if (d.summary.pending) {
     <div class="notice">Hay cambios en Git que aún no se han desplegado.</div>
   }
+  @if (d.summary.drift.length) {
+    <div class="notice">
+      Algo ha cambiado fuera de Muelle desde el último despliegue:
+      <ul class="my-1 pl-5">
+        @for (x of d.summary.drift; track x.service) {
+          <li>
+            <strong>{{ x.service }}</strong> {{ x.what }}
+          </li>
+        }
+      </ul>
+      {{
+        d.summary.pending
+          ? '«Desplegar» lo corrige y aplica también los cambios de Git.'
+          : '«Desplegar» lo corrige.'
+      }}
+    </div>
+  }
 
   <h2>Contenedores</h2>
   @if (d.containers?.length) {

@@ -11,6 +11,7 @@ using Npgsql;
 namespace Muelle.Store;
 
 [JsonSerializable(typeof(Dictionary<string, string>))]
+[JsonSerializable(typeof(Dictionary<string, DeployedService>))]
 internal sealed partial class StoreJson : JsonSerializerContext;
 
 /// <summary>La base de datos cambió por otro lado.</summary>
@@ -73,7 +74,7 @@ public sealed partial class StateStore
                     }, ct);
                 st.Deployments = await c.QueryAsync("""
                     SELECT id, stack, status, trigger, username, commit_sha, message, tree, tag, rollback_of, images::text, error,
-                    created_at, started_at, finished_at, services FROM deployments ORDER BY id
+                    created_at, started_at, finished_at, services, deployed::text FROM deployments ORDER BY id
                     """,
                     r => new Deployment
                     {
@@ -83,6 +84,7 @@ public sealed partial class StateStore
                         Images = JsonSerializer.Deserialize(r.GetString(10), StoreJson.Default.DictionaryStringString)!, Error = r.GetString(11),
                         Created = r.GetDateTime(12), Started = r.Time(13), Finished = r.Time(14),
                         Services = [.. r.GetFieldValue<string[]>(15)],
+                        Deployed = JsonSerializer.Deserialize(r.GetString(16), StoreJson.Default.DictionaryStringDeployedService)!,
                     }, ct);
                 st.Telemetry = (await c.QueryAsync("SELECT enabled, endpoint, http, headers FROM telemetry", r => new TelemetrySettings
                 {
@@ -180,13 +182,14 @@ public sealed partial class StateStore
     {
         batch.Add("""
             INSERT INTO deployments (id, stack, status, trigger, username, commit_sha, message, tree, tag, rollback_of, images, error,
-            created_at, started_at, finished_at, services)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::text::jsonb, $12, $13, $14, $15, $16)
+            created_at, started_at, finished_at, services, deployed)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::text::jsonb, $12, $13, $14, $15, $16, $17::text::jsonb)
             ON CONFLICT (id) DO UPDATE SET status = excluded.status, trigger = excluded.trigger, commit_sha = excluded.commit_sha,
             message = excluded.message, tree = excluded.tree, tag = excluded.tag, images = excluded.images, error = excluded.error,
-            started_at = excluded.started_at, finished_at = excluded.finished_at
+            started_at = excluded.started_at, finished_at = excluded.finished_at, deployed = excluded.deployed
             """, d.Id, d.Stack, d.Status.ToString().ToLowerInvariant(), d.Trigger, d.User, d.Commit, Text(d.Message), d.Tree, d.Tag, d.RollbackOf,
-            JsonSerializer.Serialize(d.Images, StoreJson.Default.DictionaryStringString), Text(d.Error), d.Created, d.Started, d.Finished, d.Services.ToArray());
+            JsonSerializer.Serialize(d.Images, StoreJson.Default.DictionaryStringString), Text(d.Error), d.Created, d.Started, d.Finished, d.Services.ToArray(),
+            JsonSerializer.Serialize(d.Deployed, StoreJson.Default.DictionaryStringDeployedService));
     }
 
     /// <summary>

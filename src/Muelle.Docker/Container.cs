@@ -20,6 +20,19 @@ public sealed record Container
     /// <summary>Las del compose y las de la imagen, juntas.</summary>
     [JsonIgnore]
     public Dictionary<string, string> Labels { get; init; } = [];
+    /// <summary>Hash de lo que alguien puede cambiar en él. Recrearlo igual no lo cambia.</summary>
+    [JsonIgnore]
+    public string Settings { get; init; } = "";
+    /// <summary>Docker lo reiniciaría siempre salvo que alguien lo detenga.</summary>
+    [JsonIgnore]
+    public bool AlwaysOn { get; init; }
+
+    /// <summary>
+    /// Lo ha parado alguien. Sin una política de reinicio no se sabe: puede ser de un solo uso y haber
+    /// terminado.
+    /// </summary>
+    [JsonIgnore]
+    public bool Stopped => State == "paused" || AlwaysOn && State is "exited" or "created";
 
     /// <summary>
     /// Qué problema tiene, o null si está bien. Los de un solo uso que terminan con 0 son correctos.

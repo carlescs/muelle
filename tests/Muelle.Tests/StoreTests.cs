@@ -19,11 +19,13 @@ public class StoreTests : Test
         await f.Store.UpdateAsync(s =>
         {
             var d = s.Deployments[0];
+            d.Deployed = new() { ["app"] = new() { Image = "i", Settings = "s", Count = 2 } };
             (d.Status, d.Images, d.Message, d.Finished) = (Status.Success, new() { ["app"] = "x@sha256:1" }, "malo \ud800\0 fin", DateTime.UtcNow);
         });
         var st = await StateStore.OpenAsync(f.Store.Dir, f.Db, Ct);
         var d = st.Snapshot().Deployments[0];
         Assert.Equal(("x@sha256:1", "v1"), (d.Images["app"], d.Tag));
+        Assert.Equal(new() { Image = "i", Settings = "s", Count = 2 }, d.Deployed["app"]);
         Assert.NotNull(d.Finished);
         Assert.Null(d.Started);
         Assert.Equal(DateTimeKind.Utc, d.Created.Kind);

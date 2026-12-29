@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Muelle.Auth;
 using Muelle.Common;
+using Muelle.Deploy;
 using Muelle.Docker;
 using Muelle.Git;
 using Muelle.Model;
@@ -149,6 +150,8 @@ internal sealed record StackView
     public bool Pending { get; init; }
     /// <summary>Servicios con imágenes nuevas.</summary>
     public List<ServiceUpdate> Updates { get; init; } = [];
+    /// <summary>Servicios que ya no están como los dejó el último despliegue.</summary>
+    public List<ServiceDrift> Drift { get; init; } = [];
     public Deployment? Last { get; init; }
     /// <summary>El último correcto.</summary>
     public Deployment? Current { get; init; }

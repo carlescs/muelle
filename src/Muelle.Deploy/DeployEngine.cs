@@ -235,7 +235,8 @@ public sealed partial class DeployEngine(StateStore store, GitClient git, Docker
         else foreach (var (service, image) in target.Images) log.WriteLine($"{service} -> {image}");
 
         (c, var cfg) = await OverrideAsync(c, s, repo, commit, dir, target?.Images ?? [], ct);
-        await UpAsync(c, cfg, d, ct);
+        var only = await UpAsync(c, cfg, d, ct);
+        d.Deployed = Deployed(store.Snapshot(), s.Name, only, await docker.ContainersAsync(s.Name, ct));
         d.Images = await docker.PinnedAsync(s.Name, cfg, d.Id, ct);
         HashSet<string> used = [.. d.Images.Values, .. store.Snapshot().Deployments.SelectMany(x => x.Images.Values)];
         await docker.CleanLocalAsync(s.Name, used, ct);
@@ -263,20 +264,26 @@ public sealed partial class DeployEngine(StateStore store, GitClient git, Docker
         return null;
     }
 
-    /// <summary>Actualiza los contenedores, todos o los de los servicios elegidos, y espera a que estén sanos.</summary>
-    private async Task UpAsync(Compose c, ComposeConfig cfg, Deployment d, CancellationToken ct)
+    /// <summary>
+    /// Actualiza los contenedores, todos o los de los servicios elegidos, y espera a que estén sanos.
+    /// Devuelve los servicios a los que se ha limitado; ninguno si es el stack entero.
+    /// </summary>
+    private async Task<string[]> UpAsync(Compose c, ComposeConfig cfg, Deployment d, CancellationToken ct)
     {
         string[] only = d.Services.Count == 0 ? [] : [.. cfg.WithDependents(d.Services)];
         if (only.Length > 0) c.Log.WriteLine("Solo se actualizan: " + string.Join(", ", only));
         // Aparte del `up`: si no se puede construir, los contenedores siguen como estaban.
         if (d.RollbackOf == 0 && cfg.Builds) await c.RunAsync(ct, ["build", .. only]);
+        var altered = await AlteredAsync(c.Project, ct);
         if (cfg.Rolling().Exists(x => only.Length == 0 || only.Contains(x))) await RollAsync(c, cfg, only, ct);
         halfway = true;
         await c.RunAsync(ct, ["up", "-d", only.Length == 0 ? "--remove-orphans" : "--no-deps", "--no-build", .. only]);
+        await RestoreAsync(c, cfg, only, altered, ct);
         c.Log.WriteLine("\nComprobando contenedores...");
         using (Tracing.Start("wait healthy"))
             await docker.WaitHealthyAsync(c.Project, HealthTimeout, Stable, ct, x => only.Length == 0 || only.Contains(x.Service));
         halfway = false;
+        return only;
     }
 
     /// <summary>Apunta que este commit ya se está desplegando: el sondeo no debe volver a lanzarlo.</summary>
