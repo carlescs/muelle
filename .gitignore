@@ -3,4 +3,6 @@ obj/
 TestResults/
 .env
 web/node_modules/
+web/.angular/
+web/dist/
 /coverage.cobertura.xml

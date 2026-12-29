@@ -2,11 +2,32 @@
   "name": "muelle-web",
   "private": true,
   "scripts": {
-    "build": "tailwindcss -i style.css -o ../src/Muelle.Server/static/style.css --minify",
-    "watch": "tailwindcss -i style.css -o ../src/Muelle.Server/static/style.css --watch"
+    "start": "ng serve",
+    "build": "ng build",
+    "test": "ng test --no-watch",
+    "format": "prettier --write src",
+    "format:check": "prettier --check src"
+  },
+  "dependencies": {
+    "@angular/common": "22.3.4",
+    "@angular/compiler": "22.3.4",
+    "@angular/core": "22.3.4",
+    "@angular/forms": "22.3.4",
+    "@angular/platform-browser": "22.3.4",
+    "@angular/router": "22.3.4",
+    "rxjs": "7.8.2",
+    "tslib": "2.8.1"
   },
   "devDependencies": {
-    "@tailwindcss/cli": "4.3.5",
-    "tailwindcss": "4.3.5"
+    "@angular/build": "22.3.2",
+    "@angular/cli": "22.3.2",
+    "@angular/compiler-cli": "22.3.4",
+    "@tailwindcss/postcss": "4.3.5",
+    "jsdom": "^31.0.0",
+    "postcss": "^8.5.3",
+    "prettier": "^3.8.1",
+    "tailwindcss": "4.3.5",
+    "typescript": "~6.0.2",
+    "vitest": "^5.0.0"
   }
 }
