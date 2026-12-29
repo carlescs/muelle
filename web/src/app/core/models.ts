@@ -56,9 +56,16 @@ export interface StackSummary {
   pending: boolean;
   /** Servicios con imágenes nuevas. */
   updates: ServiceUpdate[];
+  /** Servicios que ya no están como los dejó el último despliegue. */
+  drift: ServiceDrift[];
   last: Deployment | null;
   /** El último correcto. */
   current: Deployment | null;
+}
+
+export interface ServiceDrift {
+  service: string;
+  what: string;
 }
 
 export interface State {

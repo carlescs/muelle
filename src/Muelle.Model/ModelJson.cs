@@ -18,6 +18,6 @@ public sealed partial class ModelJson : JsonSerializerContext
     public static Action<JsonTypeInfo>[] Rules { get; } =
     [
         JsonRules.OmitEmpty<Repo>("token"),
-        JsonRules.OmitEmpty<Deployment>("user", "commit", "message", "tree", "tag", "rollbackOf", "services", "images", "error"),
+        JsonRules.OmitEmpty<Deployment>("user", "commit", "message", "tree", "tag", "rollbackOf", "services", "images", "deployed", "error"),
     ];
 }

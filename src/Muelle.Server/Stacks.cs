@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Http;
 using Muelle.Auth;
 using Muelle.Command;
 using Muelle.Common;
+using Muelle.Deploy;
 using Muelle.Docker;
 using Muelle.Git;
 using Muelle.Model;
@@ -28,13 +29,15 @@ public sealed partial class HttpServer
     [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\z")]
     private static partial Regex ValidService { get; }
 
-    private StackView View(State st, Stack x)
+    /// <summary>Lo que se enseña de un stack. No incluye lo anotado al desplegarlo, que sale de sus secretos.</summary>
+    private StackView View(State st, Stack x, List<ServiceDrift> drift)
     {
+        foreach (var d in st.Deployments.Where(d => d.Stack == x.Name)) d.Deployed = []; // es una copia
         var current = st.LastSuccess(x.Name);
         return new()
         {
             Name = x.Name, RepoId = x.RepoId, File = x.File, AutoDeploy = x.AutoDeploy,
-            Updates = updates.Result(x.Name)?.Available ?? [],
+            Updates = updates.Result(x.Name)?.Available ?? [], Drift = drift,
             Last = st.Last(x.Name, d => d.Status != Status.Superseded), Current = current,
             Pending = current != null && x.HeadTree != "" && x.HeadTree != current.Tree,
         };
@@ -45,7 +48,7 @@ public sealed partial class HttpServer
         var st = store.Snapshot();
         var repos = st.Repos.ConvertAll(r => new RepoView(r.Id, r.Url, r.Branch, user.Role == Role.Admin ? r.HookSecret : "",
             r.Head, r.LastCheck, r.LastError, r.Token != ""));
-        List<StackView> stacks = [.. st.Stacks.OrderBy(x => x.Name, StringComparer.Ordinal).Select(x => View(st, x))];
+        List<StackView> stacks = [.. st.Stacks.OrderBy(x => x.Name, StringComparer.Ordinal).Select(x => View(st, x, engine.Drift(x.Name)))];
         return Task.FromResult<object?>(new StateView(repos, stacks, Warning));
     }
 
@@ -90,9 +93,10 @@ public sealed partial class HttpServer
         {
             error = e.Message;
         }
+        var drift = containers == null ? [] : DeployEngine.Drift(st, x.Name, containers);
         return new StackDetail
         {
-            Stack = x, Summary = View(st, x), Deployments = [.. st.Deployments.Where(d => d.Stack == x.Name).Reverse()],
+            Stack = x, Summary = View(st, x, drift), Deployments = [.. st.Deployments.Where(d => d.Stack == x.Name).Reverse()],
             Updates = updates.Result(x.Name), Containers = containers, DockerError = error,
         };
     }

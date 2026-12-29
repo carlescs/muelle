@@ -52,6 +52,7 @@ public sealed partial class DockerClient(string dir, Commands commands)
             Id = r.Id, Name = r.Name.StartsWith('/') ? r.Name[1..] : r.Name, Image = r.Config.Image, State = r.State.Status,
             Service = r.Config.Labels.GetValueOrDefault("com.docker.compose.service", ""), Health = r.State.Health?.Status ?? "",
             ExitCode = r.State.ExitCode, Restarts = r.RestartCount, Started = r.State.StartedAt, ImageId = r.Image, Labels = r.Config.Labels,
+            Settings = r.Settings(), AlwaysOn = r.HostConfig.RestartPolicy.Name is "always" or "unless-stopped",
         });
         list.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
         return list;

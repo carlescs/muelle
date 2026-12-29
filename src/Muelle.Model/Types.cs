@@ -60,6 +60,15 @@ public static class Triggers
     public const string AutoRollback = "auto-rollback";
 }
 
+/// <summary>Cómo quedó un servicio al desplegarlo, para saber después si alguien lo ha cambiado.</summary>
+public sealed record DeployedService
+{
+    public string Image { get; init; } = "";
+    /// <summary>Un hash. Sale también de las variables de entorno: no la envíes a la web.</summary>
+    public string Settings { get; init; } = "";
+    public int Count { get; init; }
+}
+
 public sealed class Deployment
 {
     public int Id { get; set; }
@@ -78,6 +87,8 @@ public sealed class Deployment
     public List<string> Services { get; set => field = value ?? []; } = [];
     /// <summary>Servicio -> imagen exacta. Se sustituye entero, no se modifica.</summary>
     public Dictionary<string, string> Images { get; set => field = value ?? []; } = [];
+    /// <summary>Por servicio, lo que dejó en marcha. Se sustituye entero, no se modifica.</summary>
+    public Dictionary<string, DeployedService> Deployed { get; set => field = value ?? []; } = [];
     public string Error { get; set; } = "";
     public DateTime Created { get; set; }
     public DateTime? Started { get; set; }
@@ -87,6 +98,7 @@ public sealed class Deployment
     {
         var d = (Deployment)MemberwiseClone();
         d.Images = new(Images);
+        d.Deployed = new(Deployed);
         d.Services = [.. Services];
         return d;
     }

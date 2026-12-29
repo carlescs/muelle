@@ -12,6 +12,7 @@ Despliega stacks de Docker Compose desde Git en un NAS Synology. Dos contenedore
 - **En tiempo real.** El estado, los contenedores y el registro se actualizan solos en cuanto cambian.
 - **Avisos en el móvil.** Te [avisa](#avisos) si falla un despliegue o se cae un contenedor.
 - **Imágenes nuevas.** Avisa de las [actualizaciones](#actualizaciones-de-imágenes) y enseña sus notas de versión.
+- **Cambios a mano.** Dice qué contenedores ya [no están como los desplegó](#cambios-hechos-fuera-de-muelle), y al desplegar los corrige.
 - **Simulación.** Enseña qué contenedores se crearían o recrearían, sin tocarlos.
 
 ## Instalar en el NAS
@@ -143,6 +144,18 @@ Con **Volver atrás si falla**, en la configuración de cada stack, un despliegu
 - **Solo lo que cambiaba.** Si falla la [actualización de un servicio](#actualizaciones-de-imágenes), los demás siguen como están.
 - La vuelta atrás pasa delante de los demás stacks en cola y aparece en el historial como «Vuelta atrás automática». Lo que ha fallado sigue sin desplegar hasta el siguiente cambio en Git.
 - No actúa si Muelle se reinicia a mitad de un despliegue, ni si el servicio falla después de darse por bueno.
+
+### Cambios hechos fuera de Muelle
+
+Al terminar bien un despliegue, Muelle anota cómo queda cada servicio. Si después alguien lo cambia por SSH, con Container Manager o con otra herramienta, la lista de stacks dice «cambiado fuera de Muelle» y la página del stack, qué servicio y por qué:
+
+- usa otra imagen o tiene otra configuración: variables, comando, puertos, volúmenes, redes, límites o política de reinicio;
+- está parado, si su `restart` es `always` o `unless-stopped`. Con otra política no se sabe si ha terminado su trabajo;
+- ya no tiene contenedor, tiene más o menos de los que se desplegaron, o no estaba en el despliegue.
+
+**Desplegar** lo corrige, también los cambios que Compose no nota. Muelle no corrige nada solo ni envía avisos por esto. Reiniciar un contenedor o recrearlo igual no cuenta como cambio.
+
+No se detecta lo que se cambia dentro de un contenedor (`docker exec`) ni en los ficheros del NAS. En los stacks desplegados con una versión anterior de Muelle, empieza a funcionar tras el siguiente despliegue; y si el último falló, no se compara nada.
 
 ### Imágenes privadas
 

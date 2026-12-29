@@ -87,7 +87,7 @@ internal sealed class App(Func<string, string?> environment, TextWriter output)
         [
             engine.WorkAsync(ending.Token), engine.PollAsync(every, ending.Token),
             engine.WatchContainersAsync(ending.Token), updates.RunAsync(updatesEvery, ending.Token),
-            notifier.RunAsync(ending.Token),
+            engine.WatchDriftAsync(ending.Token), notifier.RunAsync(ending.Token),
         ];
         try
         {

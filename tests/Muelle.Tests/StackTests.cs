@@ -75,6 +75,31 @@ public class StackTests : Test
         await s.ExpectAsync(404, admin, "DELETE", "/api/stacks/nada");
     }
 
+    /// <summary>Se dice qué ha cambiado, pero no el hash con el que se compara, que sale de los secretos.</summary>
+    [Fact]
+    public async Task StackDrift()
+    {
+        var (f, s, admin) = await SiteAsync("a");
+        await f.FakeDockerAsync("""
+            case "$1" in
+            ps) echo 1;;
+            inspect) echo '[{"Id":"1","Name":"/a-app-1","Image":"nueva","State":{"Status":"running"},"Config":{"Image":"x","Labels":{"com.docker.compose.service":"app"} }}]';;
+            esac
+            """);
+        await f.Store.UpdateAsync(st =>
+        {
+            var d = st.Enqueue(new() { Stack = "a" });
+            (d.Status, d.Deployed) = (Status.Success, new() { ["app"] = new() { Image = "vieja", Settings = "resumen", Count = 1 } });
+        });
+        var detail = await s.ExpectAsync(200, admin, "GET", "/api/stacks/a");
+        Assert.Contains("""{"service":"app","what":"usa otra imagen"}""", detail);
+        foreach (var body in new[] { detail, await s.ExpectAsync(200, admin, "GET", "/api/state") })
+        {
+            Assert.DoesNotContain("deployed", body);
+            Assert.DoesNotContain("resumen", body);
+        }
+    }
+
     [Fact]
     public async Task StackDetail()
     {

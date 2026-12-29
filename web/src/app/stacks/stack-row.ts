@@ -45,7 +45,11 @@ import { installable, updateSummary, updateText } from '../shared/updates';
     </div>
     <div class="actions">
       @if (session.can('operator')) {
-        <button [class.primary]="s.pending" [disabled]="active()" [appAction]="deploy">
+        <button
+          [class.primary]="s.pending || s.drift.length"
+          [disabled]="active()"
+          [appAction]="deploy"
+        >
           {{ updatable() ? 'Actualizar' : 'Desplegar' }}
         </button>
       }
@@ -68,11 +72,12 @@ export class StackRow {
     return last?.error || last?.message || '';
   });
   protected readonly details = computed(() => {
-    const { last, pending } = this.stack();
+    const { last, pending, drift } = this.stack();
     return joined(
       last && scopeOf(last),
       last && versionOf(last),
       pending && 'cambios sin desplegar',
+      drift.length > 0 && 'cambiado fuera de Muelle',
     );
   });
 

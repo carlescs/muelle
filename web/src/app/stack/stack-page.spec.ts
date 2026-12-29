@@ -32,6 +32,7 @@ function detail(...deployments: Deployment[]): StackDetail {
       autoDeploy: true,
       pending: false,
       updates: [],
+      drift: [],
       last,
       current: null,
     },
@@ -155,6 +156,13 @@ describe('StackPage', () => {
     await reload({ ...detail(running, deployment(1, 'success')), updates });
     expect(button('web').disabled).toBe(true);
     expect(button('db').disabled).toBe(false);
+  });
+
+  it('dice qué se ha cambiado fuera de Muelle', async () => {
+    const body = detail(deployment(1, 'success'));
+    body.summary.drift = [{ service: 'db', what: 'usa otra imagen' }];
+    await answer(body);
+    expect(page.querySelector('.notice')!.textContent).toMatch(/db\s+usa otra imagen/);
   });
 
   it('una recarga no pisa lo que se está escribiendo', async () => {
