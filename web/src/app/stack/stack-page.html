@@ -1,0 +1,90 @@
+@if (shown(); as d) {
+  <div class="head">
+    <div class="grow">
+      <h1>{{ name() }}</h1>
+      <span class="muted mono">{{ d.stack.file }}</span>
+    </div>
+    @if (session.can('operator')) {
+      <button [appAction]="preview">Simular</button>
+      <button [appAction]="showLogs">Ver logs</button>
+      <button class="primary" [appAction]="deploy">Desplegar</button>
+    }
+  </div>
+
+  @if (output(); as output) {
+    @if (output.kind === 'preview') {
+      <p class="help">
+        Simulación: no se ha tocado ningún contenedor ni descargado ninguna imagen.
+      </p>
+      <pre>{{ output.text }}</pre>
+    } @else {
+      <pre appLog placeholder="Sin registros." [chunks]="output.text ? [output.text] : []"></pre>
+    }
+  }
+
+  @if (d.dockerError) {
+    <div class="notice bad">{{ d.dockerError }}</div>
+  }
+  @if (d.summary.pending) {
+    <div class="notice">Hay cambios en Git que aún no se han desplegado.</div>
+  }
+
+  <h2>Contenedores</h2>
+  @if (d.containers?.length) {
+    <div class="list">
+      @for (c of d.containers; track c.name) {
+        <div class="row cont">
+          <strong>{{ c.name }}</strong>
+          <app-status [of]="containerStatus(c)" />
+          <span class="mono muted info">{{ c.image }}</span>
+        </div>
+      }
+    </div>
+  } @else {
+    <p class="muted">No hay contenedores de este proyecto en el NAS.</p>
+  }
+
+  <app-updates-section
+    [stack]="name()"
+    [updates]="d.updates"
+    [deployments]="d.deployments"
+    (checked)="updatesChecked($event)"
+  />
+
+  <h2>Despliegues</h2>
+  @if (d.deployments.length) {
+    <div class="list">
+      @for (deployment of d.deployments; track deployment.id) {
+        <app-deployment-row
+          [stack]="name()"
+          [deployment]="deployment"
+          [current]="deployment.id === d.summary.current?.id"
+          [logOpen]="openLog() === deployment.id"
+          (toggleLog)="toggleLog(deployment.id)"
+        />
+      }
+    </div>
+  } @else {
+    <p class="muted">Aún no se ha desplegado con Muelle. Usa «Simular» para ver qué cambiaría.</p>
+  }
+
+  @if (session.can('admin')) {
+    <app-stack-settings [stack]="d.stack" />
+    <h2>Quitar de Muelle</h2>
+    <p class="muted">Los contenedores, volúmenes y datos siguen como están.</p>
+    <button type="button" class="danger" (click)="removing.set(true)">Quitar stack</button>
+  }
+} @else if (detail.error(); as error) {
+  <div class="notice bad">{{ error.message }}</div>
+}
+
+@if (removing()) {
+  <app-confirm-dialog
+    label="Quitar"
+    [heading]="'¿Quitar ' + name() + ' de Muelle?'"
+    [action]="remove"
+    (closed)="removing.set(false)"
+    >Se pierde su historial y sus variables, pero los contenedores siguen
+    funcionando.</app-confirm-dialog
+  >
+}

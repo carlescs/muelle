@@ -1,0 +1,151 @@
+import { signal } from '@angular/core';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { Live } from '../core/live';
+import { Deployment, StackDetail } from '../core/models';
+import { Session } from '../core/session';
+import { StackPage } from './stack-page';
+
+const deployment = (id: number, status: Deployment['status']): Deployment => ({
+  id,
+  status,
+  trigger: 'manual',
+  created: '2026-01-01T00:00:00Z',
+  started: '2026-01-01T00:00:00Z',
+});
+
+function detail(...deployments: Deployment[]): StackDetail {
+  const [last] = deployments;
+  return {
+    stack: {
+      name: 'web',
+      file: 'web/compose.yaml',
+      env: 'A=1',
+      tagVar: 'TAG',
+      autoDeploy: true,
+      hookSecret: 's',
+    },
+    summary: {
+      name: 'web',
+      file: 'web/compose.yaml',
+      autoDeploy: true,
+      pending: false,
+      updates: [],
+      last,
+      current: null,
+    },
+    deployments,
+    updates: null,
+    containers: [],
+  };
+}
+
+describe('StackPage', () => {
+  let fixture: ComponentFixture<StackPage>;
+  let page: HTMLElement;
+  let http: HttpTestingController;
+  // follow recibe primero el detalle del stack y después el registro abierto.
+  const followed: { reload(): boolean }[] = [];
+
+  beforeEach(() => {
+    followed.length = 0;
+    TestBed.configureTestingModule({
+      providers: [
+        provideHttpClientTesting(),
+        { provide: Session, useValue: { can: () => true, user: signal(null) } },
+        { provide: Live, useValue: { follow: (r: never) => followed.push(r), refresh: () => {} } },
+      ],
+    });
+    http = TestBed.inject(HttpTestingController);
+    fixture = TestBed.createComponent(StackPage);
+    fixture.componentRef.setInput('name', 'web');
+    fixture.autoDetectChanges();
+    page = fixture.nativeElement;
+    TestBed.tick();
+  });
+
+  async function answer(body: StackDetail): Promise<void> {
+    http.expectOne('/api/stacks/web').flush(body);
+    await vi.waitFor(() => expect(page.querySelector('h1')).toBeTruthy());
+    await settle();
+  }
+
+  async function settle(): Promise<void> {
+    await new Promise((r) => setTimeout(r));
+    TestBed.tick();
+  }
+
+  async function reload(body: StackDetail): Promise<void> {
+    followed[0].reload();
+    TestBed.tick();
+    await answer(body);
+  }
+
+  const log = (offset: number) => http.expectOne((r) => r.params.get('offset') === `${offset}`);
+
+  it('abre solo el registro del despliegue en marcha y añade lo nuevo', async () => {
+    await answer(detail(deployment(5, 'running')));
+    log(0).flush({ status: 'running', text: 'uno\n', offset: 4 });
+    await settle();
+    const pre = page.querySelector('pre.log')!;
+    expect(pre.textContent!.trim()).toBe('uno');
+    const first = [...pre.childNodes].find((n) => n.textContent === 'uno\n');
+    expect(first).toBeTruthy();
+
+    followed[1].reload();
+    TestBed.tick();
+    log(4).flush({ status: 'success', text: 'dos', offset: 7 });
+    await settle();
+    log(7).flush({ status: 'success', text: '', offset: 7 }); // hasta el final
+    await settle();
+    expect(pre.textContent).toContain('uno\ndos');
+    expect([...pre.childNodes]).toContain(first); // no se ha vuelto a crear
+  });
+
+  it('no vuelve a abrir el registro que ha cerrado el usuario', async () => {
+    await answer(detail(deployment(5, 'queued')));
+    log(0).flush({ status: 'queued', text: '', offset: 0 });
+    await settle();
+    page.querySelector<HTMLButtonElement>('button[aria-expanded=true]')!.click();
+    TestBed.tick();
+    expect(page.querySelector('pre.log')).toBeNull();
+
+    await reload(detail(deployment(5, 'running')));
+    expect(page.querySelector('pre.log')).toBeNull();
+    await reload(detail(deployment(6, 'running'), deployment(5, 'success')));
+    expect(page.querySelector('pre.log')).not.toBeNull();
+  });
+
+  it('actualiza un solo servicio y no lo ofrece mientras está en marcha', async () => {
+    const services = ['db', 'web'].map((service) => ({
+      service,
+      image: `${service}:1`,
+      rebuilt: true,
+      pinned: false,
+    }));
+    const updates = { checked: '2026-01-01T00:00:00Z', services };
+    const button = (service: string) =>
+      page.querySelector<HTMLButtonElement>(`button[aria-label="Actualizar ${service}"]`)!;
+    await answer({ ...detail(deployment(1, 'success')), updates });
+    button('web').click();
+    const request = http.expectOne('/api/stacks/web/deploy');
+    expect(request.request.body).toEqual({ services: ['web'] });
+    request.flush({ id: 2 });
+    await settle();
+
+    const running = { ...deployment(2, 'queued'), services: ['web'] };
+    await reload({ ...detail(running, deployment(1, 'success')), updates });
+    expect(button('web').disabled).toBe(true);
+    expect(button('db').disabled).toBe(false);
+  });
+
+  it('una recarga no pisa lo que se está escribiendo', async () => {
+    await answer(detail());
+    const env = page.querySelector('textarea')!;
+    expect(env.value).toBe('A=1');
+    env.value = 'A=2';
+    env.dispatchEvent(new Event('input'));
+    await reload(detail());
+    expect(env.value).toBe('A=2');
+  });
+});

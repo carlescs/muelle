@@ -57,12 +57,19 @@ public class ProtectionTests : Test
     public async Task StaticFiles()
     {
         var s = await Site.UIAsync(await Fixture.CreateAsync(this, new() { ["x"] = "" }, []));
-        foreach (var (path, type) in new[] { ("/", "text/html"), ("/index.html", "text/html"), ("/app.js", "text/javascript"), ("/style.css", "text/css") })
+        foreach (var (path, type) in new[] { ("/", "text/html"), ("/index.html", "text/html"), ("/main.js", "text/javascript"), ("/style.css", "text/css") })
         {
             var res = await s.SendAsync("GET", path);
             Assert.Equal((200, type), (res.Code, res.Response.Content.Headers.ContentType?.MediaType));
             Assert.Contains("default-src 'self'", res.Response.Headers.GetValues("Content-Security-Policy").Single());
             Assert.Equal("nosniff", res.Response.Headers.GetValues("X-Content-Type-Options").Single());
+            // Si el navegador ya lo tiene, no se vuelve a enviar, tampoco con la etiqueta débil que deja un proxy.
+            foreach (var tag in new[] { res.Response.Headers.ETag!.Tag, "W/" + res.Response.Headers.ETag.Tag })
+            {
+                var again = await s.SendAsync("GET", path, headers: new() { ["If-None-Match"] = tag });
+                Assert.Equal((304, ""), (again.Code, again.Body));
+            }
+            await s.ExpectAsync(200, new() { ["If-None-Match"] = "\"otra\"" }, "GET", path);
         }
         await s.ExpectAsync(404, null, "GET", "/nada");
         await s.ExpectAsync(404, null, "GET", "/api/nada");

@@ -14,13 +14,14 @@ dotnet format Muelle.slnx --verify-no-changes         # lo exige CI; sin la opci
 dotnet test --solution Muelle.slnx
 dotnet test --solution Muelle.slnx --filter-method Muelle.Tests.StoreTests.RestartRecovery
 dotnet publish src/Muelle -c Release -o /tmp/muelle   # el programa con AOT; necesita clang
-cd web && npm ci --ignore-scripts && npm run build    # regenera src/Muelle.Server/static/style.css
+cd web && npm ci --ignore-scripts && npm run build    # regenera src/Muelle.Server/static/
+cd web && npm test && npm run format                  # pruebas (Vitest) y formato (Prettier) de la interfaz
 ```
 
 - Muchas pruebas necesitan PostgreSQL. Sin `MUELLE_TEST_DATABASE_URL`, `Testkit/Postgres.cs` arranca uno con Docker; cada prueba usa su propio esquema.
 - Los despliegues reales (`RealDockerTests.cs`) salen como omitidos si no hay Docker, y se quitan con `--filter-not-trait Category=Docker`. CI sí los ejecuta.
 - Las pruebas corren con JIT. Lo que solo falla con AOT lo detecta `AppTests.Serves` con `MUELLE_TEST_BINARY` apuntando al programa publicado, a `tests/imagen.sh` o a `tests/imagen-nucleo-antiguo.sh`; CI lo hace con la imagen de cada arquitectura.
-- `style.css` de `static/` es generado, pero va en el repositorio. Regenéralo y súbelo si cambias `web/style.css` o las clases de `index.html` o `app.js`; CI falla si no coincide.
+- `src/Muelle.Server/static/` es generado, pero va en el repositorio. No lo edites: cambia `web/`, regenéralo y súbelo; CI falla si no coincide.
 - Los commits siguen Conventional Commits y deciden la versión que se publica al llegar a `main` (`.github/version.sh`): `feat:` sube la menor, `fix:`, `perf:` y `revert:` el parche, y `!` o un pie `BREAKING CHANGE:` la mayor. CI rechaza en los pull requests los que no siguen el formato. No crees los tags a mano.
 - CI también busca vulnerabilidades en los paquetes de NuGet y, en los pull requests, el control de calidad de Lydius.
 
@@ -48,7 +49,12 @@ Un proyecto por capa en `src/`, con las dependencias en un solo sentido: `Server
 
 **Tiempo real.** `EventHub` y `/api/events` (SSE) avisan solo de qué ha cambiado (`state`, `containers:<stack>`, `log:<id>`), nunca del contenido: la web lo pide a la API, que comprueba permisos. Sin conexión, sondea.
 
-**Interfaz.** `src/Muelle.Server/static/app.js` es JavaScript sin framework ni compilación. Crea el DOM con `h()`, nunca con `innerHTML`, porque nombres, commits y logs son texto ajeno. La CSP solo admite recursos propios y no permite scripts ni estilos en línea.
+**Interfaz.** `web/` es una aplicación de Angular 22 sin zone.js, con señales; `core/` tiene los servicios, `shared/` lo común y cada página su carpeta. Nombres, commits y logs son texto ajeno: nada de `innerHTML`.
+- La CSP solo admite recursos propios y no permite scripts ni estilos en línea. Por eso los componentes no llevan `styles` ni `styleUrl`: todo va en `src/styles.css` o en clases de Tailwind.
+- Los datos que se muestran se piden con `httpResource`; las acciones usan `Api`. `Live.follow` recarga un recurso cuando llega su aviso y `lastValue` conserva lo que se veía si la recarga falla.
+- Los formularios son Signal Forms y se envían con `submission()`, que guarda aparte el error del servidor: entre los del formulario impediría reintentar. Los botones que trabajan usan `[appAction]`.
+- En `linkedSignal`, `source` tiene que ser una señal o un `computed`: con una función, cualquier cambio de lo que lee reinicia el valor.
+- Las páginas no se cargan por separado, para que una pestaña abierta siga funcionando al actualizar Muelle.
 
 ## Pruebas
 
