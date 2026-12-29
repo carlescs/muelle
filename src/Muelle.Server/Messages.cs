@@ -78,6 +78,8 @@ internal sealed class DeployInput
 {
     public string Tag { get; set => field = value ?? ""; } = "";
     public int RollbackOf { get; set; }
+    /// <summary>Los servicios que se actualizan. Vacío: el stack entero.</summary>
+    public List<string> Services { get; set => field = value ?? []; } = [];
 }
 
 internal sealed class TelemetryInput
@@ -146,7 +148,7 @@ internal sealed record StackView
     /// <summary>Hay cambios en Git sin desplegar.</summary>
     public bool Pending { get; init; }
     /// <summary>Servicios con imágenes nuevas.</summary>
-    public int Updates { get; init; }
+    public List<ServiceUpdate> Updates { get; init; } = [];
     public Deployment? Last { get; init; }
     /// <summary>El último correcto.</summary>
     public Deployment? Current { get; init; }

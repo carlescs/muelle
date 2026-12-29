@@ -25,12 +25,16 @@ public sealed partial class HttpServer
     [GeneratedRegex(@"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}\z")]
     private static partial Regex ValidTag { get; }
 
+    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\z")]
+    private static partial Regex ValidService { get; }
+
     private StackView View(State st, Stack x)
     {
         var current = st.LastSuccess(x.Name);
         return new()
         {
-            Name = x.Name, RepoId = x.RepoId, File = x.File, AutoDeploy = x.AutoDeploy, Updates = updates.Result(x.Name)?.Count ?? 0,
+            Name = x.Name, RepoId = x.RepoId, File = x.File, AutoDeploy = x.AutoDeploy,
+            Updates = updates.Result(x.Name)?.Available ?? [],
             Last = st.Last(x.Name, d => d.Status != Status.Superseded), Current = current,
             Pending = current != null && x.HeadTree != "" && x.HeadTree != current.Tree,
         };
@@ -127,7 +131,13 @@ public sealed partial class HttpServer
     private async Task<object?> DeployAsync(HttpContext c, User user)
     {
         var input = await c.JsonAsync(ServerJson.Default.DeployInput);
-        return await EnqueueAsync(new() { Stack = c.Route("name"), Trigger = "manual", User = user.Username, Tag = input.Tag, RollbackOf = input.RollbackOf });
+        // Acaban como argumentos de docker compose: no pueden parecer opciones.
+        if (input.Services.Exists(x => x == null || !ValidService.IsMatch(x))) throw UserError.Invalid("Nombre de servicio no válido");
+        return await EnqueueAsync(new()
+        {
+            Stack = c.Route("name"), Trigger = "manual", User = user.Username, Tag = input.Tag, RollbackOf = input.RollbackOf,
+            Services = [.. input.Services.Distinct()],
+        });
     }
 
     private async Task<object?> EnqueueAsync(Deployment d)

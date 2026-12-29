@@ -58,11 +58,11 @@ public sealed partial class DockerClient(string dir, Commands commands)
     }
 
     /// <summary>
-    /// Espera a que todo esté en marcha y siga así durante stable. `compose up --wait` no sirve: falla
+    /// Espera a que todo, o lo que elija pick, esté en marcha y siga así durante stable. `compose up --wait` no sirve: falla
     /// con contenedores de un solo uso.
     /// </summary>
-    public Task WaitHealthyAsync(string project, TimeSpan timeout, TimeSpan stable, CancellationToken ct) =>
-        WaitAsync(project, _ => true, c => c.Problem(), timeout, stable, ct);
+    public Task WaitHealthyAsync(string project, TimeSpan timeout, TimeSpan stable, CancellationToken ct, Func<Container, bool>? pick = null) =>
+        WaitAsync(project, pick ?? (_ => true), c => c.Problem(), timeout, stable, ct);
 
     /// <summary>Espera a que los contenedores elegidos superen su healthcheck y sigan así.</summary>
     public async Task WaitServingAsync(string project, Func<Container, bool> pick, TimeSpan timeout, TimeSpan stable, CancellationToken ct)

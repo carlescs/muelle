@@ -174,7 +174,11 @@ public sealed partial class Notifier
 
     private static string What(Deployment d)
     {
-        var parts = new[] { "#" + d.Id, d.RollbackOf != 0 ? $"vuelta atrás a #{d.RollbackOf}" : "", d.Commit.Length > 7 ? d.Commit[..7] : d.Commit, d.Tag, d.Message };
+        string[] parts =
+        [
+            "#" + d.Id, d.RollbackOf != 0 ? $"vuelta atrás a #{d.RollbackOf}" : "",
+            d.Services.Count > 0 ? "solo " + string.Join(", ", d.Services) : "", d.Commit.Length > 7 ? d.Commit[..7] : d.Commit, d.Tag, d.Message,
+        ];
         return string.Join(" · ", parts.Where(p => p != ""));
     }
 

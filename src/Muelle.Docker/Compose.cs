@@ -50,17 +50,17 @@ public sealed record Compose(DockerClient Client, string Project, string File, O
     }
 
     /// <summary>
-    /// Descarga las imágenes. Insiste si falla, porque los registros tienen cortes breves, salvo que
+    /// Descarga las imágenes de los servicios indicados o, si no se indica ninguno, todas. Insiste si falla, porque los registros tienen cortes breves, salvo que
     /// el error no vaya a cambiar por repetirlo.
     /// </summary>
-    public async Task PullAsync(CancellationToken ct)
+    public async Task PullAsync(CancellationToken ct, params string[] services)
     {
         for (var i = 0; ; i++)
         {
             using var seen = new MemoryStream();
             try
             {
-                await (this with { Log = new Output(seen, Log) }).RunAsync(ct, "pull", "--ignore-buildable");
+                await (this with { Log = new Output(seen, Log) }).RunAsync(ct, ["pull", "--ignore-buildable", .. services]);
                 return;
             }
             catch (Failure e) when (!ct.IsCancellationRequested && i < Client.PullWaits.Length && !IsPermanent(Encoding.UTF8.GetString(seen.ToArray())))

@@ -11,13 +11,12 @@ export const isActive = (d: Deployment | null | undefined): boolean =>
 export const versionOf = (d: Deployment): string => joined(d.commit?.slice(0, 7), d.tag);
 
 /** Une con puntos lo que no esté vacío. */
-export const joined = (...parts: (string | undefined | false)[]): string =>
+export const joined = (...parts: (string | undefined | null | false)[]): string =>
   parts.filter(Boolean).join(' · ');
 
-export const updateCount = (n: number): string => {
-  if (n === 0) return '';
-  return n === 1 ? '1 actualización de imagen' : `${n} actualizaciones de imágenes`;
-};
+/** Los servicios a los que se limita, o nada si es el stack entero. */
+export const scopeOf = (d: Deployment): string =>
+  d.services ? `solo ${d.services.join(', ')}` : '';
 
 @Service()
 export class Deployer {
@@ -30,5 +29,11 @@ export class Deployer {
     await this.api.post(`/api/stacks/${stack}/deploy`, options);
     this.live.refresh();
     await this.router.navigate(['/stack', stack]);
+  }
+
+  /** Pide actualizar un solo servicio, sin cambiar de página. */
+  async updateService(stack: string, service: string): Promise<void> {
+    await this.api.post(`/api/stacks/${stack}/deploy`, { services: [service] });
+    this.live.refresh();
   }
 }

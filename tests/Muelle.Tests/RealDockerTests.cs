@@ -333,3 +333,74 @@ public class DockerRollingHealthTest : RealDockerTest
         Assert.Equal(v1, await ContainersAsync(n, "status=running"));
     }
 }
+
+public class DockerServiceUpdateTest : RealDockerTest
+{
+    /// <summary>
+    /// Actualiza un servicio, y los que comparten su red, sin tocar los demás ni desplegar lo pendiente en Git.
+    /// </summary>
+    [Fact]
+    public async Task UpdatesOnlyOneService()
+    {
+        const string n = "muelletest-suelto";
+        const string image = "muelletest-suelto-movil:1"; // un tag que cambia de imagen; no está en ningún registro
+        static string Compose(string command) => $$"""
+            x-base: &base { image: "{{image}}", pull_policy: never, command: {{command}}, stop_grace_period: 0s }
+            services:
+              app: { <<: *base }
+              lado: { <<: *base, network_mode: "service:app" }
+              otro: { <<: *base }
+              seguido: { <<: *base, labels: { muelle.rolling: "true" }, healthcheck: { test: "true", interval: 1s }, depends_on: [otro] }
+            """;
+        var f = await FixtureAsync(n, new() { ["suelto/compose.yaml"] = Compose("sleep 600") });
+        async Task MoveTagAsync(string from)
+        {
+            Assert.Equal(0, (await ExecAsync("docker", "pull", "-q", from)).Code);
+            Assert.Equal(0, (await ExecAsync("docker", "tag", from, image)).Code);
+        }
+        Cleanup(() => ExecAsync("docker", "rmi", "-f", image));
+        async Task<Dictionary<string, (string Id, string Image)>> NowAsync() =>
+            (await f.Engine.Docker.ContainersAsync(n, Ct)).ToDictionary(x => x.Service, x => (x.Id, x.ImageId));
+
+        await MoveTagAsync("busybox:1.36");
+        var first = await f.DeployAsync(new() { Stack = n, Trigger = "manual" });
+        Assert.Equal(Status.Success, first.Status);
+        var before = await NowAsync();
+
+        await MoveTagAsync("busybox:1.37");
+        await f.Source.CommitAsync(new() { ["suelto/compose.yaml"] = Compose("sleep 700") });
+        var tree = f.Store.Snapshot().Stack(n)!.HeadTree;
+        var one = await f.DeployAsync(new() { Stack = n, Trigger = "manual", Services = ["app"] });
+        Assert.Equal((Status.Success, first.Commit), (one.Status, one.Commit));
+        Assert.Equal(["app", "lado", "otro", "seguido"], one.Images.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(tree, f.Store.Snapshot().Stack(n)!.HeadTree);
+        var after = await NowAsync();
+        Assert.NotEqual(before["app"].Image, after["app"].Image);
+        Assert.Equal("container:" + after["app"].Id, await InspectAsync(n + "-lado-1", "{{.HostConfig.NetworkMode}}"));
+        Assert.Equal((before["otro"], before["seguido"]), (after["otro"], after["seguido"]));
+
+        var rolled = await f.DeployAsync(new() { Stack = n, Trigger = "manual", Services = ["seguido"] });
+        Assert.Equal(Status.Success, rolled.Status);
+        Assert.Contains("Sustituyendo seguido sin corte", f.Log(rolled.Id));
+        var last = await NowAsync();
+        Assert.Equal(after["app"].Image, last["seguido"].Image);
+        Assert.Equal((after["app"], after["lado"], after["otro"]), (last["app"], last["lado"], last["otro"]));
+
+        Assert.Equal(Status.Failed, (await f.DeployAsync(new() { Stack = n, Services = ["nada"] })).Status);
+
+        // Si la imagen nueva no arranca, solo vuelve atrás ese servicio.
+        await f.Store.UpdateAsync(st => st.Stacks[0].AutoRollback = true);
+        await MoveTagAsync("hello-world:latest");
+        var broken = await f.Engine.EnqueueAsync(new() { Stack = n, Trigger = "manual", Services = ["otro"] });
+        using var stop = new CancellationTokenSource();
+        var work = f.Engine.WorkAsync(stop.Token);
+        await UntilAsync("no vuelve atrás", () => f.Store.Snapshot().Deployments[^1] is { RollbackOf: not 0, Finished: not null }, 60);
+        await stop.CancelAsync();
+        await work;
+        Assert.Equal(Status.Failed, f.Store.Snapshot().Deployment(broken)!.Status);
+        Assert.Equal(Status.Success, f.Store.Snapshot().Deployments[^1].Status);
+        var back = await NowAsync();
+        Assert.Equal(last["otro"].Image, back["otro"].Image);
+        Assert.Equal((last["app"], last["lado"], last["seguido"]), (back["app"], back["lado"], back["seguido"]));
+    }
+}

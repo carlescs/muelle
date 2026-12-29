@@ -44,7 +44,12 @@
     <p class="muted">No hay contenedores de este proyecto en el NAS.</p>
   }
 
-  <app-updates-section [stack]="name()" [updates]="d.updates" (checked)="updatesChecked($event)" />
+  <app-updates-section
+    [stack]="name()"
+    [updates]="d.updates"
+    [deployments]="d.deployments"
+    (checked)="updatesChecked($event)"
+  />
 
   <h2>Despliegues</h2>
   @if (d.deployments.length) {

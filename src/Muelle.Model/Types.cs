@@ -74,6 +74,8 @@ public sealed class Deployment
     public string Tree { get; set; } = "";
     public string Tag { get; set; } = "";
     public int RollbackOf { get; set; }
+    /// <summary>Los servicios que se actualizan. Vacío: el stack entero.</summary>
+    public List<string> Services { get; set => field = value ?? []; } = [];
     /// <summary>Servicio -> imagen exacta. Se sustituye entero, no se modifica.</summary>
     public Dictionary<string, string> Images { get; set => field = value ?? []; } = [];
     public string Error { get; set; } = "";
@@ -85,6 +87,7 @@ public sealed class Deployment
     {
         var d = (Deployment)MemberwiseClone();
         d.Images = new(Images);
+        d.Services = [.. Services];
         return d;
     }
 }

@@ -139,7 +139,8 @@ Con **Volver atrás si falla**, en la configuración de cada stack, un despliegu
 
 - **No recupera los datos.** Si la versión nueva migra la base de datos y después falla, la anterior puede no funcionar con ella. No lo actives en esos stacks.
 - **Solo si hace falta.** Si el despliegue falla antes de tocar los contenedores, por ejemplo al descargar o construir una imagen, la versión anterior sigue en marcha y no hay nada que deshacer.
-- **Una sola vez.** Si la vuelta atrás también falla, no se repite. Tampoco se lanza si ya espera otro despliegue del mismo stack, que es más nuevo.
+- **Una sola vez.** Si la vuelta atrás también falla, no se repite. Tampoco se lanza si ya espera otro despliegue del stack entero, que es más nuevo.
+- **Solo lo que cambiaba.** Si falla la [actualización de un servicio](#actualizaciones-de-imágenes), los demás siguen como están.
 - La vuelta atrás pasa delante de los demás stacks en cola y aparece en el historial como «Vuelta atrás automática». Lo que ha fallado sigue sin desplegar hasta el siguiente cambio en Git.
 - No actúa si Muelle se reinicia a mitad de un despliegue, ni si el servicio falla después de darse por bueno.
 
@@ -155,10 +156,12 @@ sudo docker exec -it -e HOME=/volume1/docker/muelle/data/home muelle docker logi
 
 ## Actualizaciones de imágenes
 
-Cada 6 horas, y cuando un stack cambia de imágenes, Muelle pregunta a los registros si hay algo nuevo. No descarga ni despliega nada: lo enseña en la página del stack, donde también se puede comprobar al momento. Distingue dos casos:
+Cada 6 horas, y cuando un stack cambia de imágenes, Muelle pregunta a los registros si hay algo nuevo. No descarga ni despliega nada: lo enseña en la lista de stacks, con el servicio y la versión nueva, y en la página de cada stack, donde también se puede comprobar al momento. Distingue dos casos:
 
-- **El mismo tag apunta a otra imagen** (`:latest`, `:18-alpine`): se instala al desplegar.
+- **El mismo tag apunta a otra imagen** (`:latest`, `:18-alpine`): se instala con un botón, servicio a servicio (**Actualizar**) o en el stack entero (**Actualizar todo**, que es un despliegue normal).
 - **Hay un tag con una versión más alta** (`v3.1.2` → `v3.2.0`): cambia el tag en Git. Solo se comparan tags con la misma forma, así que `18-alpine` avisa de `19-alpine`, pero no de `19` ni de `19.1-alpine`.
+
+Al actualizar un servicio, los demás siguen como están y se usa el compose del último despliegue correcto, no los cambios de Git pendientes. Si otro servicio usa su red, su IPC o sus procesos (`network_mode: service:vpn`), o depende de él con `restart: true`, se recrea o reinicia con él. Varias actualizaciones seguidas del mismo stack se juntan en una. Queda en el historial como cualquier despliegue, con su vuelta atrás. Si el último despliegue del stack entero falló, primero hay que repetirlo.
 
 No se comprueban las imágenes construidas en el NAS ni las que quedan fijadas por su digest tras una vuelta atrás.
 

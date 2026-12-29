@@ -31,7 +31,7 @@ function detail(...deployments: Deployment[]): StackDetail {
       file: 'web/compose.yaml',
       autoDeploy: true,
       pending: false,
-      updates: 0,
+      updates: [],
       last,
       current: null,
     },
@@ -132,6 +132,29 @@ describe('StackPage', () => {
       autoDeploy: true,
       autoRollback: true,
     });
+  });
+
+  it('actualiza un solo servicio y no lo ofrece mientras está en marcha', async () => {
+    const services = ['db', 'web'].map((service) => ({
+      service,
+      image: `${service}:1`,
+      rebuilt: true,
+      pinned: false,
+    }));
+    const updates = { checked: '2026-01-01T00:00:00Z', services };
+    const button = (service: string) =>
+      page.querySelector<HTMLButtonElement>(`button[aria-label="Actualizar ${service}"]`)!;
+    await answer({ ...detail(deployment(1, 'success')), updates });
+    button('web').click();
+    const request = http.expectOne('/api/stacks/web/deploy');
+    expect(request.request.body).toEqual({ services: ['web'] });
+    request.flush({ id: 2 });
+    await settle();
+
+    const running = { ...deployment(2, 'queued'), services: ['web'] };
+    await reload({ ...detail(running, deployment(1, 'success')), updates });
+    expect(button('web').disabled).toBe(true);
+    expect(button('db').disabled).toBe(false);
   });
 
   it('una recarga no pisa lo que se está escribiendo', async () => {
