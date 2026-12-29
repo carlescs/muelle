@@ -200,22 +200,7 @@ public sealed partial class DeployEngine(StateStore store, GitClient git, Docker
         var st = store.Snapshot();
         var s = st.Stack(d.Stack) ?? throw new Failure("el stack ya no existe");
         var repo = st.Repo(s.RepoId)!;
-        Deployment? target = null;
-        if (d.RollbackOf != 0)
-        {
-            target = st.Deployment(d.RollbackOf) ?? throw new Failure($"el despliegue #{d.RollbackOf} ya no está en el historial");
-            d.Commit = target.Commit;
-        }
-        else if (d.Services.Count > 0)
-        {
-            // Lo demás sigue como está, así que se parte de lo desplegado y no de lo último de Git.
-            var current = st.UpdateBase(s.Name);
-            (d.Commit, d.Tag) = (current.Commit, current.Tag);
-        }
-        else if (d.Tag == "")
-        {
-            d.Tag = st.LastSuccess(s.Name)?.Tag ?? "";
-        }
+        var target = Choose(st, d);
 
         log.WriteLine($"Repositorio {repo.Url} ({repo.Branch})");
         var commit = await git.FetchAsync(repo, d.Commit, ct);
@@ -234,9 +219,40 @@ public sealed partial class DeployEngine(StateStore store, GitClient git, Docker
         else foreach (var (service, image) in target.Images) log.WriteLine($"{service} -> {image}");
 
         (c, var cfg) = await OverrideAsync(c, s, repo, commit, dir, target?.Images ?? [], ct);
+        await UpAsync(c, cfg, d, ct);
+        d.Images = await docker.PinnedAsync(s.Name, cfg, d.Id, ct);
+        HashSet<string> used = [.. d.Images.Values, .. store.Snapshot().Deployments.SelectMany(x => x.Images.Values)];
+        await docker.CleanLocalAsync(s.Name, used, ct);
+    }
+
+    /// <summary>Decide el commit y el tag de un despliegue. Devuelve al que se vuelve, si es una vuelta atrás.</summary>
+    private static Deployment? Choose(State st, Deployment d)
+    {
+        if (d.RollbackOf != 0)
+        {
+            var target = st.Deployment(d.RollbackOf) ?? throw new Failure($"el despliegue #{d.RollbackOf} ya no está en el historial");
+            d.Commit = target.Commit;
+            return target;
+        }
+        if (d.Services.Count > 0)
+        {
+            // Lo demás sigue como está, así que se parte de lo desplegado y no de lo último de Git.
+            var current = st.UpdateBase(d.Stack);
+            (d.Commit, d.Tag) = (current.Commit, current.Tag);
+        }
+        else if (d.Tag == "")
+        {
+            d.Tag = st.LastSuccess(d.Stack)?.Tag ?? "";
+        }
+        return null;
+    }
+
+    /// <summary>Actualiza los contenedores, todos o los de los servicios elegidos, y espera a que estén sanos.</summary>
+    private async Task UpAsync(Compose c, ComposeConfig cfg, Deployment d, CancellationToken ct)
+    {
         string[] only = d.Services.Count == 0 ? [] : [.. cfg.WithDependents(d.Services)];
-        if (only.Length > 0) log.WriteLine("Solo se actualizan: " + string.Join(", ", only));
-        var build = target == null;
+        if (only.Length > 0) c.Log.WriteLine("Solo se actualizan: " + string.Join(", ", only));
+        var build = d.RollbackOf == 0;
         if (cfg.Rolling().Exists(x => only.Length == 0 || only.Contains(x)))
         {
             if (build)
@@ -248,12 +264,9 @@ public sealed partial class DeployEngine(StateStore store, GitClient git, Docker
             await RollAsync(c, cfg, only, ct);
         }
         await c.RunAsync(ct, ["up", "-d", only.Length == 0 ? "--remove-orphans" : "--no-deps", build ? "--build" : "--no-build", .. only]);
-        log.WriteLine("\nComprobando contenedores...");
+        c.Log.WriteLine("\nComprobando contenedores...");
         using (Tracing.Start("wait healthy"))
-            await docker.WaitHealthyAsync(s.Name, HealthTimeout, Stable, ct, x => only.Length == 0 || only.Contains(x.Service));
-        d.Images = await docker.PinnedAsync(s.Name, cfg, d.Id, ct);
-        HashSet<string> used = [.. d.Images.Values, .. store.Snapshot().Deployments.SelectMany(x => x.Images.Values)];
-        await docker.CleanLocalAsync(s.Name, used, ct);
+            await docker.WaitHealthyAsync(c.Project, HealthTimeout, Stable, ct, x => only.Length == 0 || only.Contains(x.Service));
     }
 
     /// <summary>Apunta que este commit ya se está desplegando: el sondeo no debe volver a lanzarlo.</summary>
