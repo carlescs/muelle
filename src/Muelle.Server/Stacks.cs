@@ -101,7 +101,8 @@ public sealed partial class HttpServer
         await store.UpdateAsync(st =>
         {
             var x = st.Stack(name) ?? throw UserError.NotFound();
-            (x.Env, x.TagVar, x.AutoDeploy) = (input.Env.Replace("\r\n", "\n"), input.TagVar, input.AutoDeploy);
+            (x.Env, x.TagVar) = (input.Env.Replace("\r\n", "\n"), input.TagVar);
+            (x.AutoDeploy, x.AutoRollback) = (input.AutoDeploy, input.AutoRollback);
         });
         return null;
     }

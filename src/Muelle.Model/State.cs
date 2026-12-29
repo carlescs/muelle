@@ -55,6 +55,18 @@ public sealed class State
     }
 
     /// <summary>
+    /// Tras un despliegue que ha dejado los contenedores a medias, encola la vuelta al último correcto
+    /// si el stack lo pide. No lo hace si lo que falla es una vuelta atrás, que daría vueltas sin fin,
+    /// ni si ya espera otro despliegue, que es más nuevo y puede traer el arreglo.
+    /// </summary>
+    public void EnqueueAutoRollback(Deployment failed)
+    {
+        if (Stack(failed.Stack) is not { AutoRollback: true } || failed.RollbackOf != 0) return;
+        if (Last(failed.Stack, d => d.Status == Status.Queued) != null || LastSuccess(failed.Stack) is not { } target) return;
+        Enqueue(new() { Stack = failed.Stack, Trigger = Triggers.AutoRollback, Tag = target.Tag, RollbackOf = target.Id });
+    }
+
+    /// <summary>
     /// Descarta historial antiguo, conservando siempre el último éxito, y devuelve los
     /// identificadores eliminados.
     /// </summary>

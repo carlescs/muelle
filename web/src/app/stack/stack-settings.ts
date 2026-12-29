@@ -22,6 +22,16 @@ import { filled } from '../shared/validators';
           <small>Solo si cambia algo dentro de la carpeta de este stack.</small></span
         >
       </label>
+      <label class="check">
+        <input type="checkbox" [formField]="form.autoRollback" />
+        <span
+          >Volver atrás si falla
+          <small
+            >Recupera el compose y las imágenes del último despliegue correcto, no los datos: no lo
+            actives si la versión anterior no funciona con una base de datos ya migrada.</small
+          ></span
+        >
+      </label>
       <app-field
         label="Variables de entorno"
         hint="Se añaden al .env del repositorio y tienen prioridad. Se guardan solo en el NAS."
@@ -62,8 +72,8 @@ export class StackSettings {
   private readonly model = linkedSignal({
     source: computed(() => this.stack().name), // sin computed, contaría cualquier cambio de stack
     computation: () => {
-      const { env, tagVar, autoDeploy } = untracked(this.stack);
-      return { env, tagVar, autoDeploy };
+      const { env, tagVar, autoDeploy, autoRollback } = untracked(this.stack);
+      return { env, tagVar, autoDeploy, autoRollback };
     },
   });
   protected readonly sending = submission(async () => {

@@ -17,6 +17,12 @@ public sealed partial class DeployEngine(StateStore store, GitClient git, Docker
     private readonly Signal wake = new();
     private readonly SemaphoreSlim checking = new(1);
 
+    /// <summary>
+    /// El despliegue en curso ha empezado a cambiar contenedores y aún no se sabe si funcionan. Basta
+    /// un campo porque van de uno en uno.
+    /// </summary>
+    private bool halfway;
+
     private static readonly Histogram<double> duration = Tracing.Meter.CreateHistogram("muelle.deployment.duration", "s",
         "Duración de los despliegues", advice: new InstrumentAdvice<double> { HistogramBucketBoundaries = [1, 5, 10, 30, 60, 120, 300, 600, 1800] });
 
@@ -77,7 +83,10 @@ public sealed partial class DeployEngine(StateStore store, GitClient git, Docker
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
     }
 
-    /// <summary>Marca como en marcha el primer despliegue en cola y lo devuelve; null si no hay.</summary>
+    /// <summary>
+    /// Marca como en marcha el primer despliegue en cola y lo devuelve; null si no hay. Las vueltas
+    /// atrás automáticas pasan delante: su stack puede estar caído.
+    /// </summary>
     private async Task<Deployment?> NextAsync()
     {
         Deployment? next = null;
@@ -85,7 +94,8 @@ public sealed partial class DeployEngine(StateStore store, GitClient git, Docker
         {
             await store.UpdateAsync(st =>
             {
-                var d = st.Deployments.Find(d => d.Status == Status.Queued) ?? throw new NothingException();
+                var queued = st.Deployments.FindAll(d => d.Status == Status.Queued);
+                var d = queued.Find(d => d.Trigger == Triggers.AutoRollback) ?? queued.FirstOrDefault() ?? throw new NothingException();
                 (d.Status, d.Started) = (Status.Running, DateTime.UtcNow);
                 next = d.Clone();
             });
@@ -102,7 +112,10 @@ public sealed partial class DeployEngine(StateStore store, GitClient git, Docker
         }
     }
 
-    /// <summary>Insiste hasta guardar el resultado: el despliegue ya está hecho.</summary>
+    /// <summary>
+    /// Insiste hasta guardar el resultado: el despliegue ya está hecho. La vuelta atrás automática se
+    /// encola a la vez, para que un reinicio no la pierda.
+    /// </summary>
     private async Task SaveResultAsync(Deployment result, CancellationToken ct)
     {
         while (true)
@@ -112,7 +125,9 @@ public sealed partial class DeployEngine(StateStore store, GitClient git, Docker
                 await store.UpdateAsync(st =>
                 {
                     var i = st.Deployments.FindIndex(d => d.Id == result.Id);
-                    if (i >= 0) st.Deployments[i] = result.Clone();
+                    if (i < 0) return;
+                    st.Deployments[i] = result.Clone();
+                    if (halfway) st.EnqueueAutoRollback(result);
                 });
                 return;
             }
@@ -128,6 +143,7 @@ public sealed partial class DeployEngine(StateStore store, GitClient git, Docker
     {
         using var activity = Tracing.Start("deploy")?.SetTag("muelle.stack", d.Stack).SetTag("muelle.deployment.id", d.Id)
             .SetTag("muelle.deployment.trigger", d.Trigger);
+        halfway = false;
         Output? log = null;
         try
         {
@@ -224,20 +240,14 @@ public sealed partial class DeployEngine(StateStore store, GitClient git, Docker
         else foreach (var (service, image) in target.Images) log.WriteLine($"{service} -> {image}");
 
         (c, var cfg) = await OverrideAsync(c, s, repo, commit, dir, target?.Images ?? [], ct);
-        var build = target == null;
-        if (cfg.Rolling().Count > 0)
-        {
-            if (build)
-            {
-                // Hay que construir antes, para saber qué servicios cambian.
-                if (cfg.Builds) await c.RunAsync(ct, "build");
-                build = false;
-            }
-            await RollAsync(c, cfg, ct);
-        }
-        await c.RunAsync(ct, "up", "-d", "--remove-orphans", build ? "--build" : "--no-build");
+        // Aparte del `up`: si no se puede construir, los contenedores siguen como estaban.
+        if (target == null && cfg.Builds) await c.RunAsync(ct, "build");
+        if (cfg.Rolling().Count > 0) await RollAsync(c, cfg, ct);
+        halfway = true;
+        await c.RunAsync(ct, "up", "-d", "--remove-orphans", "--no-build");
         log.WriteLine("\nComprobando contenedores...");
         using (Tracing.Start("wait healthy")) await docker.WaitHealthyAsync(s.Name, HealthTimeout, Stable, ct);
+        halfway = false;
         d.Images = await docker.PinnedAsync(s.Name, cfg, d.Id, ct);
         HashSet<string> used = [.. d.Images.Values, .. store.Snapshot().Deployments.SelectMany(x => x.Images.Values)];
         await docker.CleanLocalAsync(s.Name, used, ct);

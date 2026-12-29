@@ -43,6 +43,8 @@ public sealed class Stack
     /// <summary>Variable que recibe el tag enviado por CI.</summary>
     public string TagVar { get; set; } = "";
     public bool AutoDeploy { get; set; }
+    /// <summary>Si un despliegue falla y deja los contenedores a medias, vuelve solo al último correcto.</summary>
+    public bool AutoRollback { get; set; }
     public string HookSecret { get; set; } = "";
     /// <summary>Hash de la carpeta en el último commit visto.</summary>
     public string HeadTree { get; set; } = "";
@@ -52,12 +54,18 @@ public sealed class Stack
     public Stack Clone() => (Stack)MemberwiseClone();
 }
 
+public static class Triggers
+{
+    /// <summary>Una vuelta atrás que lanza Muelle porque otro despliegue ha fallado.</summary>
+    public const string AutoRollback = "auto-rollback";
+}
+
 public sealed class Deployment
 {
     public int Id { get; set; }
     public string Stack { get; set; } = "";
     public Status Status { get; set; }
-    /// <summary>manual, git, ci o rollback.</summary>
+    /// <summary>manual, git, ci, rollback o auto-rollback.</summary>
     public string Trigger { get; set; } = "";
     /// <summary>Quién lo lanzó desde la web.</summary>
     public string User { get; set; } = "";

@@ -148,6 +148,7 @@ public sealed partial class Notifier
             previous[d.Stack] = d.Status;
             if (finished.Contains(d.Id) || applied is not { Enabled: true, Deployments: true }) continue;
             if (d.Status != Status.Success) AddFailed(st, d);
+            else if (d.Trigger == Triggers.AutoRollback) Add(new("deployment.rolled_back", d.Stack, $"{d.Stack}: ha vuelto a la versión anterior", "Vuelve a funcionar. La versión que ha fallado sigue sin desplegar.\n" + What(d)));
             else if (failedBefore) Add(new("deployment.recovered", d.Stack, $"{d.Stack}: desplegado", "Ya funciona, tras el fallo anterior.\n" + What(d)));
         }
         finished = [.. ended.Select(d => d.Id)];
@@ -156,11 +157,19 @@ public sealed partial class Notifier
     private void AddFailed(State st, Deployment d)
     {
         ExpectProblems(d.Stack); // ya se está avisando: sus contenedores no son otra noticia
-        var again = st.Last(d.Stack, x => x.Id > d.Id && x.Status is Status.Queued or Status.Running) != null;
-        var title = d.Status == Status.Failed ? $"{d.Stack}: ha fallado el despliegue" : $"{d.Stack}: despliegue interrumpido";
+        var what = d.Trigger == Triggers.AutoRollback ? "la vuelta atrás automática" : "el despliegue";
+        var title = d.Status == Status.Failed ? $"{d.Stack}: ha fallado {what}" : $"{d.Stack}: se ha interrumpido {what}";
         var error = d.Error.Length > 1000 ? d.Error[..1000] + "…" : d.Error;
-        Add(new("deployment.failed", d.Stack, title, $"{error}\n{What(d)}" +
-            (again ? "" : "\nNo se reintenta solo: hace falta otro cambio en Git o desplegarlo a mano.")));
+        Add(new("deployment.failed", d.Stack, title, $"{error}\n{What(d)}{WhatNext(st, d)}"));
+    }
+
+    private static string WhatNext(State st, Deployment failed)
+    {
+        // La vuelta atrás se encola al guardar el fallo, así que es el despliegue siguiente del stack.
+        var next = st.Deployments.Find(x => x.Id > failed.Id && x.Stack == failed.Stack);
+        if (next?.Trigger == Triggers.AutoRollback) return $"\nMuelle vuelve solo al despliegue #{next.RollbackOf}.";
+        var again = st.Last(failed.Stack, x => x.Id > failed.Id && x.Status is Status.Queued or Status.Running) != null;
+        return again ? "" : "\nNo se reintenta solo: hace falta otro cambio en Git o desplegarlo a mano.";
     }
 
     private static string What(Deployment d)

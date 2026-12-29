@@ -23,7 +23,7 @@ export type DeploymentStatus =
 export interface Deployment {
   id: number;
   status: DeploymentStatus;
-  trigger: 'manual' | 'git' | 'ci' | 'rollback';
+  trigger: 'manual' | 'git' | 'ci' | 'rollback' | 'auto-rollback';
   user?: string;
   commit?: string;
   message?: string;
@@ -71,6 +71,7 @@ export interface Stack {
   env: string;
   tagVar: string;
   autoDeploy: boolean;
+  autoRollback: boolean;
   hookSecret: string;
 }
 

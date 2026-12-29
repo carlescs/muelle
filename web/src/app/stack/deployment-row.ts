@@ -12,6 +12,7 @@ const TRIGGERS: Record<Deployment['trigger'], string> = {
   git: 'Cambio en Git',
   ci: 'CI',
   rollback: 'Vuelta atrás',
+  'auto-rollback': 'Vuelta atrás automática',
 };
 
 @Component({
