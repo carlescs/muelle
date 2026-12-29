@@ -9,6 +9,7 @@
     <Project Path="src/Muelle.Events/Muelle.Events.csproj" />
     <Project Path="src/Muelle.Git/Muelle.Git.csproj" />
     <Project Path="src/Muelle.Model/Muelle.Model.csproj" />
+    <Project Path="src/Muelle.Notifications/Muelle.Notifications.csproj" />
     <Project Path="src/Muelle.Registry/Muelle.Registry.csproj" />
     <Project Path="src/Muelle.Server/Muelle.Server.csproj" />
     <Project Path="src/Muelle.Store/Muelle.Store.csproj" />

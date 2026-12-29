@@ -9,6 +9,7 @@ Despliega stacks de Docker Compose desde Git en un NAS Synology. Dos contenedore
 - **Sin corte, si lo pides.** El contenedor antiguo sigue sirviendo hasta que el nuevo [supera su healthcheck](#actualizar-sin-corte).
 - **Usuarios y roles.** Cada despliegue manual guarda quién lo lanzó.
 - **En tiempo real.** El estado, los contenedores y el registro se actualizan solos en cuanto cambian.
+- **Avisos en el móvil.** Te [avisa](#avisos) si falla un despliegue o se cae un contenedor.
 - **Imágenes nuevas.** Avisa de las [actualizaciones](#actualizaciones-de-imágenes) y enseña sus notas de versión.
 - **Simulación.** Enseña qué contenedores se crearían o recrearían, sin tocarlos.
 
@@ -52,7 +53,7 @@ sudo docker logs muelle
 | --- | --- |
 | Lector | Ver el estado y el historial |
 | Operador | Además, desplegar, volver atrás, simular y leer los registros de despliegue y los logs de los contenedores |
-| Administrador | Además, gestionar stacks, variables, secretos, repositorios, usuarios y telemetría |
+| Administrador | Además, gestionar stacks, variables, secretos, repositorios, usuarios, avisos y telemetría |
 
 Cada uno cambia su contraseña en su cuenta. Si pierdes la de un administrador, esto genera una nueva y retira sus llaves de acceso (cambia `admin` por su nombre de usuario):
 
@@ -159,6 +160,26 @@ No se comprueban las imágenes construidas en el NAS ni las que quedan fijadas p
 
 Si no se sabe qué versión está en marcha, se enseñan las cinco últimas. GitHub admite 60 consultas por hora sin identificarse; para tener más, o para leer repositorios privados, pon en `.env` un token en `MUELLE_GITHUB_TOKEN`.
 
+## Avisos
+
+Muelle puede avisarte de lo que pasa cuando no miras la web. Un administrador lo activa en **Ajustes › Avisos**, donde se elige de qué avisar:
+
+| Aviso | Cuándo | `event` |
+| --- | --- | --- |
+| Despliegues | Uno falla o se interrumpe | `deployment.failed` |
+| | El primero correcto después de un fallo | `deployment.recovered` |
+| Contenedores | Uno lleva 2 minutos parado con error, reiniciándose o sin superar su healthcheck | `container.down` |
+| | Lleva 2 minutos funcionando de nuevo | `container.recovered` |
+| Imágenes nuevas | Hay una [actualización](#actualizaciones-de-imágenes) de la que aún no se ha avisado | `updates.available` |
+
+- **Con [ntfy](https://ntfy.sh)**, instala su aplicación en el móvil, suscríbete a un tema y pon su dirección, como `https://ntfy.sh/mi-tema`. En el servidor público, quien conozca el nombre del tema puede leer los avisos, que incluyen nombres de stacks, errores y mensajes de commit: elige uno difícil de adivinar o usa tu propio servidor.
+- **Con un webhook**, Muelle hace un `POST` con `{"event", "stack", "title", "message", "time"}`. `stack` está vacío si el aviso es de varios. Sirve para n8n, Home Assistant o un programa tuyo; Slack y Discord esperan otro formato.
+- **Cabeceras**, si el servidor pide credenciales: `Authorization: Bearer tk_…`.
+
+Al guardar se envía un aviso de prueba, con `event` igual a `test`. Si el servidor no responde, los avisos se reintentan cada minuto, hasta 50 pendientes; los que queden al reiniciar Muelle se pierden.
+
+Un contenedor que termina con código 0 se considera correcto y no avisa. Si lo detienes a mano y termina con otro código, sí. Los que rompe un despliegue fallido no dan un segundo aviso.
+
 ## Telemetría
 
 Muelle puede enviar sus trazas, sus métricas y su registro a un [colector de OpenTelemetry](https://opentelemetry.io/docs/collector/). Está desactivado: un administrador lo activa en **Ajustes › Telemetría** con la dirección del colector, y se aplica sin reiniciar.
@@ -192,7 +213,7 @@ El tag llega al compose en la variable que elijas en el stack (`LYDIUS_VERSION`,
 ## Seguridad
 
 - Muelle usa el socket de Docker: quien entre en la web, o pueda escribir en un repositorio con despliegue automático, controla el NAS. No publiques el puerto 8085 en internet.
-- El token de Git, las variables, los secretos y las cabeceras de la telemetría se guardan sin cifrar en la base de datos. Protege sus copias de seguridad. Las credenciales de los registros de imágenes tampoco se cifran: están en `home/.docker/config.json`, en la carpeta de datos. Las contraseñas de los usuarios se guardan con Argon2id.
+- El token de Git, las variables, los secretos y las cabeceras de la telemetría y de los avisos se guardan sin cifrar en la base de datos. Protege sus copias de seguridad. Las credenciales de los registros de imágenes tampoco se cifran: están en `home/.docker/config.json`, en la carpeta de datos. Las contraseñas de los usuarios se guardan con Argon2id.
 - Si tu proxy no es un contenedor, `MUELLE_BLOCK_CONTAINERS=true` cierra la interfaz a los demás contenedores de sus redes. Con Traefik, déjalo en `false`.
 - Con token, Git no sigue redirecciones, para no entregarlo a otro servidor. Usa la URL definitiva del repositorio (en GitLab, acabada en `.git`).
 - Los compose no pueden usar `provider` ni `include` remotos (`oci://` o Git): ejecutarían o traerían código ajeno al repositorio, incluso al simular.
@@ -213,6 +234,7 @@ Con `MUELLE_BIND=127.0.0.1` en `.env`, el puerto 8085 deja de estar abierto en l
 - Los despliegues van de uno en uno y no se pueden cancelar (máximo 30 minutos).
 - La vuelta atrás recupera compose e imágenes, no los datos: una migración de base de datos no se deshace. Usa las variables de Muelle actuales, no las de entonces.
 - Si falla la descarga de las imágenes por un corte del registro, se intenta hasta tres veces. Si la imagen no existe, falta permiso o se alcanza el límite de descargas, falla a la primera.
+- Un despliegue que falla no se reintenta solo: espera a otro cambio en la carpeta del stack o a que lo lances a mano. Los [avisos](#avisos) lo dicen.
 - Si un despliegue falla no se vuelve atrás solo. La excepción son los servicios con [`muelle.rolling`](#actualizar-sin-corte), que conservan la versión anterior si la nueva no responde.
 - Muelle no se despliega a sí mismo. Para actualizarlo: `sudo docker compose pull && sudo docker compose up -d`.
 
@@ -258,6 +280,7 @@ src/
   Muelle.Command/  entorno con el que se ejecutan
   Muelle.Registry/ consultas a los registros de imágenes
   Muelle.Updates/  imágenes nuevas y notas de versión
+  Muelle.Notifications/ avisos por ntfy o webhook
   Muelle.Telemetry/ envío a un colector de OpenTelemetry
   Muelle.Deploy/   cola, despliegue, vuelta atrás y vigilancia de Git
   Muelle.Server/   rutas HTTP, webhooks e interfaz (static/)
@@ -265,7 +288,7 @@ tests/             pruebas y sus utilidades comunes (Testkit/)
 web/               fuente de los estilos (Tailwind)
 ```
 
-Las dependencias van en un solo sentido: `Server` → `Deploy` → `Store`, `Git`, `Docker` → `Model`, `Server` → `Updates` → `Store`, `Docker`, `Registry`, `Server` → `Registry`, y `Server` → `Telemetry` → `Store`; `Events` no depende de ninguno. Para cambiar la base de datos, añade otro fichero `.sql`; no edites los ya publicados.
+Las dependencias van en un solo sentido: `Server` → `Deploy` → `Store`, `Git`, `Docker` → `Model`, `Server` → `Updates` → `Store`, `Docker`, `Registry`, `Server` → `Registry`, `Server` → `Notifications` → `Updates`, `Store`, `Docker`, y `Server` → `Telemetry` → `Store`; `Events` no depende de ninguno. Para cambiar la base de datos, añade otro fichero `.sql`; no edites los ya publicados.
 
 ## Desarrollo
 

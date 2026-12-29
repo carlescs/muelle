@@ -591,7 +591,54 @@ function passwordFor(u) {
   }, h('label', {}, `Nueva contraseña para ${u.username}`, h('small', {}, 'Al menos 12 caracteres. Se cerrarán sus sesiones y tendrá que volver a crear sus llaves de acceso.'), pw));
 }
 
+// ---- Avisos ----
+async function notificationsView(v) {
+  const n = await call('GET', '/settings/notifications');
+  if (v !== view) return;
+  const check = checked => h('input', { type: 'checkbox', checked });
+  const enabled = check(n.enabled), deployments = check(n.deployments), containers = check(n.containers), updates = check(n.updates);
+  const url = h('input', { type: 'url', value: n.url, autocomplete: 'off', spellcheck: 'false' });
+  const format = h('select', {}, h('option', { value: 'ntfy' }, 'ntfy'), h('option', { value: 'webhook' }, 'Webhook (JSON)'));
+  format.value = n.ntfy ? 'ntfy' : 'webhook';
+  format.onchange = () => { url.placeholder = format.value === 'ntfy' ? 'https://ntfy.sh/mi-tema' : 'https://ejemplo.com/avisos'; };
+  format.onchange();
+  const { fields, value } = headersField(n.hasHeaders, 'Opcionales, una por línea, para un servidor que pida credenciales. No se vuelven a mostrar.');
+  enabled.onchange = () => { url.required = enabled.checked; };
+  enabled.onchange();
+  const option = (input, title, text) => h('label', { cls: 'check' }, input, h('span', {}, title, h('small', {}, text)));
+  show(h('div', { cls: 'head' }, h('h1', { cls: 'grow' }, 'Avisos')),
+    h('p', { cls: 'muted' }, 'Muelle te avisa en el móvil, o donde quieras, de lo que pasa cuando no miras esta web.'),
+    n.problem && h('div', { cls: 'notice bad' }, 'El servidor de avisos ' + n.problem),
+    h('form', { onsubmit: act(async () => {
+      const saved = await call('PUT', '/settings/notifications', {
+        enabled: enabled.checked, ntfy: format.value === 'ntfy', url: url.value, headers: value(),
+        deployments: deployments.checked, containers: containers.checked, updates: updates.checked,
+      });
+      if (saved.problem) toast('Guardado, pero el envío falla');
+      else toast(saved.enabled ? 'Guardado. Debe llegarte un aviso de prueba.' : 'Avisos desactivados');
+      await route();
+    }) },
+      h('label', { cls: 'check' }, enabled, h('span', {}, 'Enviar avisos')),
+      h('div', { cls: 'fields' }, h('label', {}, 'Dirección', url), h('label', {}, 'Formato', format)),
+      ...fields,
+      option(deployments, 'Despliegues', 'Los que fallan o se interrumpen, y el primero correcto después.'),
+      option(containers, 'Contenedores', 'Los que llevan dos minutos sin funcionar, y cuando se recuperan.'),
+      option(updates, 'Imágenes nuevas', 'Una vez por cada versión.'),
+      h('button', { cls: 'primary' }, 'Guardar')));
+}
+
 // ---- Telemetría ----
+// headersField pide cabeceras que no se vuelven a mostrar. value() es null si se conservan las guardadas.
+function headersField(saved, help) {
+  const headers = h('textarea', { spellcheck: 'false', autocomplete: 'off', placeholder: saved ? 'Hay cabeceras guardadas. Escribe para sustituirlas.' : 'Authorization: Bearer …' });
+  const remove = h('input', { type: 'checkbox', onchange: () => { headers.disabled = remove.checked; } });
+  return {
+    fields: [h('label', {}, 'Cabeceras', h('small', {}, help), headers),
+      saved && h('label', { cls: 'check' }, remove, h('span', {}, 'Quitar las cabeceras guardadas'))].filter(Boolean),
+    value: () => remove.checked ? '' : headers.value.trim() || null,
+  };
+}
+
 async function telemetryView(v) {
   const t = await call('GET', '/settings/telemetry');
   if (v !== view) return;
@@ -599,25 +646,19 @@ async function telemetryView(v) {
   const endpoint = h('input', { type: 'url', value: t.endpoint, placeholder: 'http://otel-collector:4317' });
   const protocol = h('select', {}, h('option', { value: 'grpc' }, 'gRPC (puerto 4317)'), h('option', { value: 'http' }, 'HTTP (puerto 4318)'));
   protocol.value = t.http ? 'http' : 'grpc';
-  const headers = h('textarea', { spellcheck: 'false', autocomplete: 'off', placeholder: t.hasHeaders ? 'Hay cabeceras guardadas. Escribe para sustituirlas.' : 'Authorization: Bearer …' });
-  const remove = h('input', { type: 'checkbox', onchange: () => { headers.disabled = remove.checked; } });
-  const newHeaders = () => { // null conserva las guardadas
-    if (remove.checked) return '';
-    return headers.value.trim() || null;
-  };
+  const { fields, value } = headersField(t.hasHeaders, 'Opcionales, una por línea, para un colector que pida credenciales. No se vuelven a mostrar.');
   enabled.onchange = () => { endpoint.required = enabled.checked; };
   endpoint.required = t.enabled;
   show(h('div', { cls: 'head' }, h('h1', { cls: 'grow' }, 'Telemetría')),
     h('p', { cls: 'muted' }, 'Envía las trazas, las métricas y el registro de Muelle a un colector de OpenTelemetry.'),
     t.problem && h('div', { cls: 'notice bad' }, 'El colector ' + t.problem),
     h('form', { onsubmit: act(async () => {
-      const saved = await call('PUT', '/settings/telemetry', { enabled: enabled.checked, endpoint: endpoint.value, http: protocol.value === 'http', headers: newHeaders() });
+      const saved = await call('PUT', '/settings/telemetry', { enabled: enabled.checked, endpoint: endpoint.value, http: protocol.value === 'http', headers: value() });
       toast(saved.problem ? 'Guardado, pero el envío falla' : 'Telemetría guardada'); await route();
     }) },
       h('label', { cls: 'check' }, enabled, h('span', {}, 'Enviar telemetría')),
       h('div', { cls: 'fields' }, h('label', {}, 'Dirección del colector', endpoint), h('label', {}, 'Protocolo OTLP', protocol)),
-      h('label', {}, 'Cabeceras', h('small', {}, 'Opcionales, una por línea, para un colector que pida credenciales. No se vuelven a mostrar.'), headers),
-      t.hasHeaders && h('label', { cls: 'check' }, remove, h('span', {}, 'Quitar las cabeceras guardadas')),
+      ...fields,
       h('button', { cls: 'primary' }, 'Guardar')));
 }
 
@@ -680,7 +721,7 @@ async function accountView(v) {
 }
 
 // ---- Rutas ----
-const VIEWS = { repos: reposView, users: usersView, telemetry: telemetryView, registry: registryView, account: accountView, setup: setupView };
+const VIEWS = { repos: reposView, users: usersView, notifications: notificationsView, telemetry: telemetryView, registry: registryView, account: accountView, setup: setupView };
 // El nombre sale de la dirección y acaba en la ruta de la API: con «..» un enlace preparado
 // dirigiría las peticiones a otra parte. Es la misma regla que aplica el servidor.
 const STACK_NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/;

@@ -26,7 +26,7 @@ cd web && npm ci --ignore-scripts && npm run build    # regenera src/Muelle.Serv
 
 ## Arquitectura
 
-Un proyecto por capa en `src/`, con las dependencias en un solo sentido: `Server` → `Deploy` → `Store`, `Git`, `Docker` → `Model`. `src/Muelle/App.cs` lo conecta todo y lanza la cola (`DeployEngine.WorkAsync`), el sondeo de Git (`PollAsync`), la vigilancia de contenedores (`WatchContainersAsync`) y dos servidores HTTP: la interfaz en 8080 y los webhooks en 8081, separados para poder publicar solo los segundos.
+Un proyecto por capa en `src/`, con las dependencias en un solo sentido: `Server` → `Deploy` → `Store`, `Git`, `Docker` → `Model`. `src/Muelle/App.cs` lo conecta todo y lanza la cola (`DeployEngine.WorkAsync`), el sondeo de Git (`PollAsync`), la vigilancia de contenedores (`WatchContainersAsync`), los avisos (`Notifier.RunAsync`) y dos servidores HTTP: la interfaz en 8080 y los webhooks en 8081, separados para poder publicar solo los segundos.
 
 **AOT.** No hay reflexión. Todo lo que se lee o escribe en JSON tiene que estar en un `JsonSerializerContext` (`ServerJson`, `DockerJson`…) y las rutas usan `RequestDelegate`, no lambdas con parámetros enlazados. Al lado del programa va `libsodium.so`, que usa Fido2 para Ed25519.
 
@@ -45,6 +45,8 @@ Un proyecto por capa en `src/`, con las dependencias en un solo sentido: `Server
 **HTTP (`Server`).** Las rutas están en `HttpServer.UI`, cada una con su rol mínimo. Los handlers devuelven el objeto que se responde en JSON. Solo los `UserError` (`UserError.Invalid`, `UserError.NotFound`…) llegan al usuario con su mensaje; cualquier otra excepción se registra y se responde como 500 genérico.
 
 **Telemetría.** `Muelle.Telemetry` envía trazas, métricas y registro por OTLP según `State.Telemetry`; `TelemetryExporter.Refresh()` aplica los cambios sin reiniciar. El resto del código no depende de OpenTelemetry: usa `Tracing` y `Log`, de `Muelle.Common`. Todo lo que pasa por `Log.Print` y `Log.Warn` sale del equipo; lo que contenga un secreto va con `Log.PrintSecret`. No pongas en las trazas argumentos ni salida de programas. Las rutas que solo harían ruido llaman a `Tracing.Discard()`.
+
+**Avisos.** `Notifier` (`Muelle.Notifications`) no lo llama nadie al desplegar: observa `EventHub` y compara el estado guardado con lo que ya ha visto. La dirección de los avisos funciona como una contraseña: no la registres ni la pongas en las trazas (por eso `Sender` tiene `ActivityHeadersPropagator = null`). Los pendientes están solo en memoria; `Stack.Announced` guarda las imágenes nuevas ya avisadas.
 
 **Tiempo real.** `EventHub` y `/api/events` (SSE) avisan solo de qué ha cambiado (`state`, `containers:<stack>`, `log:<id>`), nunca del contenido: la web lo pide a la API, que comprueba permisos. Sin conexión, sondea.
 
