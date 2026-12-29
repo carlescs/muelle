@@ -64,11 +64,12 @@ public sealed partial class StateStore
                         Id = r.GetString(0), Url = r.GetString(1), Branch = r.GetString(2), Token = r.GetString(3),
                         HookSecret = r.GetString(4), Head = r.GetString(5), LastCheck = r.Time(6) ?? default, LastError = r.GetString(7),
                     }, ct);
-                st.Stacks = await c.QueryAsync("SELECT name, repo_id, file, env, tag_var, auto_deploy, hook_secret, head_tree FROM stacks ORDER BY name",
+                st.Stacks = await c.QueryAsync("SELECT name, repo_id, file, env, tag_var, auto_deploy, hook_secret, head_tree, announced FROM stacks ORDER BY name",
                     r => new Stack
                     {
                         Name = r.GetString(0), RepoId = r.GetString(1), File = r.GetString(2), Env = r.GetString(3),
                         TagVar = r.GetString(4), AutoDeploy = r.GetBoolean(5), HookSecret = r.GetString(6), HeadTree = r.GetString(7),
+                        Announced = r.GetString(8),
                     }, ct);
                 st.Deployments = await c.QueryAsync("""
                     SELECT id, stack, status, trigger, username, commit_sha, message, tree, tag, rollback_of, images::text, error,
@@ -86,6 +87,12 @@ public sealed partial class StateStore
                 {
                     Enabled = r.GetBoolean(0), Endpoint = r.GetString(1), Http = r.GetBoolean(2), Headers = r.GetString(3),
                 }, ct))[0];
+                st.Notifications = (await c.QueryAsync("SELECT enabled, ntfy, url, headers, deployments, containers, updates FROM notifications",
+                    r => new NotificationSettings
+                    {
+                        Enabled = r.GetBoolean(0), Ntfy = r.GetBoolean(1), Url = r.GetString(2), Headers = r.GetString(3),
+                        Deployments = r.GetBoolean(4), Containers = r.GetBoolean(5), Updates = r.GetBoolean(6),
+                    }, ct))[0];
                 return (st, rev);
             }, ct, IsolationLevel.RepeatableRead);
         }
@@ -131,6 +138,12 @@ public sealed partial class StateStore
                 batch.Add("UPDATE telemetry SET enabled = $1, endpoint = $2, http = $3, headers = $4",
                     next.Telemetry.Enabled, next.Telemetry.Endpoint, next.Telemetry.Http, next.Telemetry.Headers);
             }
+            if (next.Notifications != prev.Notifications)
+            {
+                var n = next.Notifications;
+                batch.Add("UPDATE notifications SET enabled = $1, ntfy = $2, url = $3, headers = $4, deployments = $5, containers = $6, updates = $7",
+                    n.Enabled, n.Ntfy, n.Url, n.Headers, n.Deployments, n.Containers, n.Updates);
+            }
             if (batch.BatchCommands.Count > 0) await batch.ExecuteNonQueryAsync(ct);
         }, ct);
     }
@@ -154,11 +167,12 @@ public sealed partial class StateStore
     private static void Put(NpgsqlBatch batch, Stack x)
     {
         batch.Add("""
-            INSERT INTO stacks (name, repo_id, file, env, tag_var, auto_deploy, hook_secret, head_tree)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            INSERT INTO stacks (name, repo_id, file, env, tag_var, auto_deploy, hook_secret, head_tree, announced)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
             ON CONFLICT (name) DO UPDATE SET repo_id = excluded.repo_id, file = excluded.file, env = excluded.env,
-            tag_var = excluded.tag_var, auto_deploy = excluded.auto_deploy, hook_secret = excluded.hook_secret, head_tree = excluded.head_tree
-            """, x.Name, x.RepoId, x.File, Text(x.Env), x.TagVar, x.AutoDeploy, x.HookSecret, x.HeadTree);
+            tag_var = excluded.tag_var, auto_deploy = excluded.auto_deploy, hook_secret = excluded.hook_secret, head_tree = excluded.head_tree,
+            announced = excluded.announced
+            """, x.Name, x.RepoId, x.File, Text(x.Env), x.TagVar, x.AutoDeploy, x.HookSecret, x.HeadTree, x.Announced);
     }
 
     private static void Put(NpgsqlBatch batch, Deployment d)

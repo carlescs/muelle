@@ -1,6 +1,6 @@
-namespace Muelle.Telemetry;
+namespace Muelle.Common;
 
-/// <summary>Las cabeceras de la configuración, escritas una por línea: "Nombre: valor".</summary>
+/// <summary>Cabeceras HTTP de la configuración, escritas una por línea: "Nombre: valor".</summary>
 public static class Headers
 {
     /// <summary>Las separa. Devuelve null si alguna no es válida.</summary>

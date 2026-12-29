@@ -23,6 +23,9 @@ public sealed partial class StateStore
     /// <summary>Avisa de cada cambio guardado.</summary>
     public EventHub Events { get; } = new();
 
+    /// <summary>Cuándo se abrió. Lo que se interrumpió por el reinicio está marcado con una hora posterior.</summary>
+    public DateTime Opened { get; } = DateTime.UtcNow;
+
     /// <summary>La carpeta de datos.</summary>
     public string Dir { get; }
 

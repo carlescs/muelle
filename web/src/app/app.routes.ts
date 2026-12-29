@@ -1,5 +1,6 @@
 import { Routes, UrlSegment } from '@angular/router';
 import { AccountPage } from './account/account-page';
+import { NotificationsPage } from './notifications/notifications-page';
 import { RegistryPage } from './registry/registry-page';
 import { ReposPage } from './repos/repos-page';
 import { SetupRepoPage } from './setup/setup-repo-page';
@@ -21,6 +22,7 @@ export const routes: Routes = [
   { path: 'stack/:name', canMatch: [validStackName], component: StackPage },
   { path: 'repos', component: ReposPage },
   { path: 'users', component: UsersPage },
+  { path: 'notifications', component: NotificationsPage },
   { path: 'telemetry', component: TelemetryPage },
   { path: 'registry', component: RegistryPage },
   { path: 'account', component: AccountPage },

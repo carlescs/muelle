@@ -5,6 +5,7 @@ using Muelle.Database;
 using Muelle.Deploy;
 using Muelle.Docker;
 using Muelle.Git;
+using Muelle.Notifications;
 using Muelle.Server;
 using Muelle.Store;
 using Muelle.Telemetry;
@@ -68,10 +69,11 @@ internal sealed class App(Func<string, string?> environment, TextWriter output)
         var docker = new DockerClient(dir, commands);
         var engine = new DeployEngine(store, new GitClient(dir, "http:https", commands), docker);
         var updates = new UpdateChecker(store, docker, Setting("MUELLE_GITHUB_TOKEN", ""));
+        var notifier = new Notifier(store, docker, updates);
 
         // También se apaga todo si falla una parte.
         using var ending = CancellationTokenSource.CreateLinkedTokenSource(stop);
-        var server = new HttpServer(engine, users, updates, telemetry, ending.Token) { Warning = await docker.MountWarningAsync(stop) };
+        var server = new HttpServer(engine, users, updates, telemetry, notifier, ending.Token) { Warning = await docker.MountWarningAsync(stop) };
         if (server.Warning != "") Log.Warn("AVISO: " + server.Warning);
 
         // Dos puertos: el de webhooks se puede publicar en internet sin exponer la interfaz.
@@ -85,6 +87,7 @@ internal sealed class App(Func<string, string?> environment, TextWriter output)
         [
             engine.WorkAsync(ending.Token), engine.PollAsync(every, ending.Token),
             engine.WatchContainersAsync(ending.Token), updates.RunAsync(updatesEvery, ending.Token),
+            notifier.RunAsync(ending.Token),
         ];
         try
         {

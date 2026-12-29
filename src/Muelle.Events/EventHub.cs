@@ -58,6 +58,9 @@ public sealed class EventHub
         /// <summary>Espera a que haya algo que recoger con Take.</summary>
         public Task WaitAsync(CancellationToken ct) => Signal.WaitAsync(ct);
 
+        /// <summary>Como WaitAsync, pero vuelve igualmente cuando pasa el plazo.</summary>
+        public Task WaitAsync(TimeSpan timeout, CancellationToken ct) => Signal.WaitAsync(timeout, ct);
+
         /// <summary>Devuelve los avisos acumulados y los olvida.</summary>
         public List<string> Take()
         {

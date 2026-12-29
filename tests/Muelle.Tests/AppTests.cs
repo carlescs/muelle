@@ -109,6 +109,18 @@ public class AppTests : Test
         await UntilAsync("no llegan las trazas por gRPC", () => rpc.Received("traces").Contains("/api/state"));
         await ui.ExpectAsync(200, admin, "GET", "/api/users");
 
+        // Los avisos, con los dos formatos.
+        var received = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var inbox = await WebServer.StartAsync(this, async c =>
+        {
+            using var body = new StreamReader(c.Request.Body);
+            received.Enqueue(await body.ReadToEndAsync(Ct));
+        });
+        foreach (var ntfy in (string[])["true", "false"])
+            Assert.Contains("\"problem\":\"\"", await ui.ExpectAsync(200, admin, "PUT", "/api/settings/notifications", $$"""{"enabled":true,"ntfy":{{ntfy}},"url":"{{inbox}}/tema"}"""));
+        Assert.Contains("\"topic\":\"tema\"", received.First());
+        Assert.Contains("\"event\":\"test\"", received.Last());
+
         // Con los puertos ocupados, un segundo Muelle termina en vez de quedarse a medias.
         await using (var second = start([]))
         {

@@ -132,6 +132,19 @@ export interface FoundStack {
   added: boolean;
 }
 
+export interface NotificationSettings {
+  enabled: boolean;
+  /** Con el formato de ntfy, en vez de un webhook genérico. */
+  ntfy: boolean;
+  url: string;
+  hasHeaders: boolean;
+  deployments: boolean;
+  containers: boolean;
+  updates: boolean;
+  /** Por qué falla el envío. */
+  problem: string;
+}
+
 export interface TelemetrySettings {
   enabled: boolean;
   endpoint: string;
