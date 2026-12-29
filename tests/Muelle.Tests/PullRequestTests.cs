@@ -91,7 +91,7 @@ public class PullRequestTests : Test
         await s.ExpectAsync(401, null, "POST", path, """{"service":"app"}""");
         await s.ExpectAsync(404, admin, "POST", path, """{"service":"app"}"""); // aún no se ha comprobado
         await updates.CheckAsync("a", Ct);
-        Assert.True(JsonElement.Parse(await s.ExpectAsync(200, admin, "GET", "/api/stacks/a")).GetProperty("canPropose").GetBoolean());
+        Assert.True(JsonElement.Parse(await s.ExpectAsync(200, admin, "GET", "/api/stacks/a")).GetProperty("summary").GetProperty("canPropose").GetBoolean());
         return (gitHub, async status => JsonElement.Parse(await s.ExpectAsync(status, admin, "POST", path, """{"service":"app"}""")), host, f);
     }
 

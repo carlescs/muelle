@@ -2,7 +2,7 @@ import { Component, inject, input, resource } from '@angular/core';
 import { Api } from '../core/api';
 import { Live, lastValue } from '../core/live';
 import { DeploymentStatus } from '../core/models';
-import { LogView } from '../shared/log-view';
+import { LogView } from './log-view';
 
 interface Chunk {
   status: DeploymentStatus;

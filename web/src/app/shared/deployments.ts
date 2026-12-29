@@ -18,6 +18,10 @@ export const joined = (...parts: (string | undefined | null | false)[]): string 
 export const scopeOf = (d: Deployment): string =>
   d.services ? `solo ${d.services.join(', ')}` : '';
 
+/** Ese despliegue está en cola o en marcha e incluye el servicio. */
+export const isUpdating = (d: Deployment | null, service: string): boolean =>
+  !!d && isActive(d) && (!d.services || d.services.includes(service));
+
 @Service()
 export class Deployer {
   private readonly api = inject(Api);
@@ -31,9 +35,10 @@ export class Deployer {
     await this.router.navigate(['/stack', stack]);
   }
 
-  /** Pide actualizar un solo servicio, sin cambiar de página. */
-  async updateService(stack: string, service: string): Promise<void> {
-    await this.api.post(`/api/stacks/${stack}/deploy`, { services: [service] });
+  /** Pide actualizar solo esos servicios, sin cambiar de página. Devuelve el número del despliegue. */
+  async updateServices(stack: string, services: string[]): Promise<number> {
+    const { id } = await this.api.post<{ id: number }>(`/api/stacks/${stack}/deploy`, { services });
     this.live.refresh();
+    return id;
   }
 }

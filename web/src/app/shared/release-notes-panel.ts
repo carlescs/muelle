@@ -1,6 +1,6 @@
 import { Component, computed, input } from '@angular/core';
 import { ReleaseNotes } from '../core/models';
-import { AgoPipe } from '../shared/ago';
+import { AgoPipe } from './ago';
 
 /** Enseña el Markdown tal cual: lo escribe gente ajena y así no hay HTML que limpiar. */
 @Component({

@@ -1,3 +1,4 @@
+import { httpResource } from '@angular/common/http';
 import {
   Component,
   ElementRef,
@@ -8,7 +9,8 @@ import {
   viewChild,
 } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
-import { User } from '../core/models';
+import { Live, lastValue } from '../core/live';
+import { State, User } from '../core/models';
 import { Session } from '../core/session';
 import { ROLE_NAMES } from '../shared/roles';
 import { Icon } from './icon';
@@ -31,6 +33,17 @@ export class Menu {
   protected readonly session = inject(Session);
   protected readonly roleNames = ROLE_NAMES;
   protected readonly isAdmin = computed(() => this.session.can('admin'));
+
+  /** Cuántas imágenes nuevas hay. */
+  private readonly state = httpResource<State>(() => '/api/state');
+  private readonly shown = lastValue(this.state);
+  protected readonly updates = computed(
+    () => this.shown()?.stacks.reduce((n, s) => n + s.updates.length, 0) ?? 0,
+  );
+
+  constructor() {
+    inject(Live).follow(this.state, () => ['state']);
+  }
 
   protected readonly page = computed(() => {
     const url = this.router.lastSuccessfulNavigation()?.finalUrl;

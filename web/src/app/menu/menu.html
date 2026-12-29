@@ -12,13 +12,23 @@
     id="menu"
     aria-label="Principal"
     class="grid min-w-0 overflow-hidden md:-m-1 md:flex-1 md:content-start md:p-1"
-    [class]="isAdmin() ? 'flex-3' : 'flex-1'"
+    [class]="isAdmin() ? 'flex-3' : 'flex-2'"
     [attr.data-settings]="settingsOpen() ? '' : null"
   >
     <div class="menu-panel">
       <a class="nav-item" routerLink="/" [attr.aria-current]="current('')"
         ><svg appIcon="stacks"></svg>Stacks</a
       >
+      <a class="nav-item relative" routerLink="/updates" [attr.aria-current]="current('updates')"
+        ><svg appIcon="updates"></svg>Actualizaciones
+        @if (updates(); as n) {
+          <span
+            class="rounded-full border border-current px-1.5 text-xs font-semibold max-md:absolute max-md:top-1 max-md:left-1/2 max-md:ml-2 max-md:bg-surface max-md:px-1 max-md:text-[10px] md:ml-auto"
+            [attr.aria-label]="n === 1 ? '1 pendiente' : n + ' pendientes'"
+            >{{ n }}</span
+          >
+        }
+      </a>
       @if (isAdmin()) {
         <button
           #openButton

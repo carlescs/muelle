@@ -5,6 +5,7 @@ const circle = (x: number, y: number, r: number) =>
 
 const PATHS = {
   stacks: 'm12 3 9 5-9 5-9-5zM3 12.5l9 5 9-5M3 17l9 5 9-5',
+  updates: 'M12 4v11m-5-5 5 5 5-5M4 20h16',
   settings: 'M4 7h9M17 7h3M4 17h3M11 17h9' + circle(15, 7, 2) + circle(9, 17, 2),
   forward: 'm9 6 6 6-6 6',
   back: 'm15 6-6 6 6 6',
