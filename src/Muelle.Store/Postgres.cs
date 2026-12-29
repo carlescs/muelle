@@ -165,19 +165,25 @@ public sealed partial class StateStore
             foreach (var r in repos) Put(batch, box, r);
             foreach (var x in stacks) Put(batch, box, x);
             foreach (var d in deployments) Put(batch, box, d);
-            if (next.Telemetry != prev.Telemetry)
-            {
-                batch.Add("UPDATE telemetry SET enabled = $1, endpoint = $2, http = $3, headers = $4",
-                    next.Telemetry.Enabled, next.Telemetry.Endpoint, next.Telemetry.Http, box.Seal(next.Telemetry.Headers, "telemetry.headers"));
-            }
-            if (next.Notifications != prev.Notifications)
-            {
-                var n = next.Notifications;
-                batch.Add("UPDATE notifications SET enabled = $1, ntfy = $2, url = $3, headers = $4, deployments = $5, containers = $6, updates = $7",
-                    n.Enabled, n.Ntfy, box.Seal(n.Url, "notifications.url"), box.Seal(n.Headers, "notifications.headers"), n.Deployments, n.Containers, n.Updates);
-            }
+            PutSettings(batch, box, prev, next);
             if (batch.BatchCommands.Count > 0) await batch.ExecuteNonQueryAsync(ct);
         }, ct);
+    }
+
+    /// <summary>Añade a batch la telemetría y los avisos, si han cambiado.</summary>
+    private static void PutSettings(NpgsqlBatch batch, SecretBox box, State prev, State next)
+    {
+        if (next.Telemetry != prev.Telemetry)
+        {
+            batch.Add("UPDATE telemetry SET enabled = $1, endpoint = $2, http = $3, headers = $4",
+                next.Telemetry.Enabled, next.Telemetry.Endpoint, next.Telemetry.Http, box.Seal(next.Telemetry.Headers, "telemetry.headers"));
+        }
+        if (next.Notifications != prev.Notifications)
+        {
+            var n = next.Notifications;
+            batch.Add("UPDATE notifications SET enabled = $1, ntfy = $2, url = $3, headers = $4, deployments = $5, containers = $6, updates = $7",
+                n.Enabled, n.Ntfy, box.Seal(n.Url, "notifications.url"), box.Seal(n.Headers, "notifications.headers"), n.Deployments, n.Containers, n.Updates);
+        }
     }
 
     private static void Delete(NpgsqlBatch batch, string sql, Array keys)
