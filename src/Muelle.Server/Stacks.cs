@@ -30,7 +30,8 @@ public sealed partial class HttpServer
         var current = st.LastSuccess(x.Name);
         return new()
         {
-            Name = x.Name, RepoId = x.RepoId, File = x.File, AutoDeploy = x.AutoDeploy, Updates = updates.Result(x.Name)?.Count ?? 0,
+            Name = x.Name, RepoId = x.RepoId, File = x.File, AutoDeploy = x.AutoDeploy,
+            Updates = updates.Result(x.Name)?.Available ?? [],
             Last = st.Last(x.Name, d => d.Status != Status.Superseded), Current = current,
             Pending = current != null && x.HeadTree != "" && x.HeadTree != current.Tree,
         };

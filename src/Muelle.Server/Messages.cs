@@ -130,7 +130,7 @@ internal sealed record StackView
     /// <summary>Hay cambios en Git sin desplegar.</summary>
     public bool Pending { get; init; }
     /// <summary>Servicios con imágenes nuevas.</summary>
-    public int Updates { get; init; }
+    public List<ServiceUpdate> Updates { get; init; } = [];
     public Deployment? Last { get; init; }
     /// <summary>El último correcto.</summary>
     public Deployment? Current { get; init; }

@@ -68,6 +68,8 @@ button:disabled { opacity: .55; cursor: default; }
 .row.deploy { grid-template-columns: 52px 130px minmax(0, 1fr) 110px auto; }
 .row.cont { grid-template-columns: minmax(0, 1fr) 150px minmax(0, 1.4fr); }
 .row.update { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; }
+.updates { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 6px 0 0; padding: 0; list-style: none; }
+.updates li { padding: 1px 8px; border: 1px solid currentColor; border-radius: 6px; color: var(--color-accent); font-size: 13px; overflow-wrap: anywhere; }
 .head.section { margin: 36px 0 10px; }
 .head.section h2 { margin: 0; }
 .notes { grid-column: 1 / -1; min-width: 0; border-top: 1px solid var(--color-line); margin-top: 8px; }

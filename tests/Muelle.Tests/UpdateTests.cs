@@ -77,7 +77,10 @@ public class UpdateTests : Test
         }, services[1]);
         Assert.False(services[0].Available);
         Assert.NotEqual("", services[0].Error);
-        Assert.Contains("\"updates\":1", await s.ExpectAsync(200, admin, "GET", "/api/state"));
+        // La lista de stacks trae solo los servicios con algo nuevo.
+        var listed = JsonElement.Parse(await s.ExpectAsync(200, admin, "GET", "/api/state")).GetProperty("stacks")[0].GetProperty("updates");
+        Assert.Equal(1, listed.GetArrayLength());
+        Assert.Equal(("web", "v1.1"), (listed[0].GetProperty("service").GetString(), listed[0].GetProperty("newerTag").GetString()));
 
         gitHubStatus = 403;
         await s.ExpectAsync(503, admin, "GET", notes);

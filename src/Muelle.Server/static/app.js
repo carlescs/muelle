@@ -267,13 +267,18 @@ async function paintStacks(v, w) {
       h('div', {}, statusOf(s.last)),
       h('div', { cls: 'info' }, s.last ? [
         h('div', { cls: 'clip', title: s.last.error || s.last.message }, s.last.error || s.last.message || '…'),
-        h('small', {}, [ago(s.last.finished ?? s.last.created), version(s.last), s.pending && 'cambios sin desplegar', updateCount(s.updates)].filter(Boolean).join(' · ')),
-      ] : h('small', {}, [s.file, updateCount(s.updates)].filter(Boolean).join(' · '))),
+        h('small', {}, [ago(s.last.finished ?? s.last.created), version(s.last), s.pending && 'cambios sin desplegar'].filter(Boolean).join(' · ')),
+      ] : h('small', {}, s.file), stackUpdates(s)),
       h('div', { cls: 'actions' }, can('operator') && h('button', { cls: s.pending ? 'primary' : '', disabled: active(s.last), onclick: act(() => deploy(s.name)) }, 'Desplegar')),
     ))) : h('div', { cls: 'list empty' }, h('h2', {}, 'Todavía no hay stacks'),
       h('p', { cls: 'muted' }, can('admin') ? 'Añade un repositorio Git con ficheros compose y elige cuáles quieres gestionar desde aquí.' : 'Un administrador tiene que añadirlos.'),
       can('admin') && h('a', { cls: 'button', href: '#/repos' }, 'Añadir un repositorio')));
 }
+
+// stackUpdates resume las imágenes nuevas de un stack; la explicación completa está en su página.
+const stackUpdates = s => s.updates.length > 0 && h('ul', { cls: 'updates', 'aria-label': 'Actualizaciones de imágenes' }, s.updates.map(u =>
+  h('li', { title: [u.image, ...updateText(u)].join('\n') }, h('strong', {}, u.service), ' ',
+    u.newerTag ? `versión nueva: ${u.newerTag}` : u.latest && u.latest !== u.version ? `imagen nueva: ${u.latest}` : 'imagen nueva')));
 
 const updateCount = n => n > 0 && (n === 1 ? '1 actualización de imagen' : `${n} actualizaciones de imágenes`);
 
