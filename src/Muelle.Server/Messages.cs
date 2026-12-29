@@ -90,6 +90,18 @@ internal sealed class TelemetryInput
     public string? Headers { get; set => field = value?.Trim(); }
 }
 
+internal sealed class NotificationsInput
+{
+    public bool Enabled { get; set; }
+    public bool Ntfy { get; set; }
+    public string Url { get; set => field = value?.Trim() ?? ""; } = "";
+    /// <summary>Si es null, se conservan las guardadas.</summary>
+    public string? Headers { get; set => field = value?.Trim(); }
+    public bool Deployments { get; set; }
+    public bool Containers { get; set; }
+    public bool Updates { get; set; }
+}
+
 internal sealed class RegistryInput
 {
     public string Username { get; set => field = value?.Trim() ?? ""; } = "";
@@ -119,6 +131,9 @@ internal sealed record RepoView(string Id, string Url, string Branch, string Hoo
 
 /// <summary>La telemetría sin sus cabeceras, que pueden llevar credenciales. Problem es por qué falla el envío.</summary>
 internal sealed record TelemetryView(bool Enabled, string Endpoint, bool Http, bool HasHeaders, string Problem);
+
+/// <summary>Los avisos sin sus cabeceras. Problem es por qué falla el envío.</summary>
+internal sealed record NotificationsView(bool Enabled, bool Ntfy, string Url, bool HasHeaders, bool Deployments, bool Containers, bool Updates, string Problem);
 
 /// <summary>La sesión en el registro de GitHub, sin su token. Username está vacío si no se ha iniciado.</summary>
 internal sealed record RegistryView(string Username);
@@ -164,6 +179,8 @@ internal sealed record StackDetail
 [JsonSerializable(typeof(PushInput))]
 [JsonSerializable(typeof(TelemetryInput))]
 [JsonSerializable(typeof(TelemetryView))]
+[JsonSerializable(typeof(NotificationsInput))]
+[JsonSerializable(typeof(NotificationsView))]
 [JsonSerializable(typeof(RegistryInput))]
 [JsonSerializable(typeof(RegistryView))]
 [JsonSerializable(typeof(Done))]
@@ -197,7 +214,7 @@ internal static class Response
     {
         IJsonTypeInfoResolver resolver = ServerJson.Default;
         foreach (var rule in (Action<JsonTypeInfo>[])[.. ModelJson.Rules, .. UpdatesJson.Rules,
-            JsonRules.OmitEmpty<Deployment>("started", "finished"), JsonRules.OmitEmpty<StackDetail>("dockerError")])
+            JsonRules.OmitEmpty<Deployment>("started", "finished"), JsonRules.OmitEmpty<Stack>("announced"), JsonRules.OmitEmpty<StackDetail>("dockerError")])
             resolver = resolver.WithAddedModifier(rule);
         // La respuesta es application/json y con nosniff: no hace falta escapar tildes ni «<».
         return new(ServerJson.Default.Options) { TypeInfoResolver = resolver, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };

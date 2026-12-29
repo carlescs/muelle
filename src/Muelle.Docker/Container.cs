@@ -24,7 +24,7 @@ public sealed record Container
     /// <summary>
     /// Qué problema tiene, o null si está bien. Los de un solo uso que terminan con 0 son correctos.
     /// </summary>
-    internal string? Problem() => this switch
+    public string? Problem() => this switch
     {
         { State: "exited", ExitCode: 0 } => null,
         { State: "exited" or "dead" } => $"{Name} terminó con código {ExitCode}",

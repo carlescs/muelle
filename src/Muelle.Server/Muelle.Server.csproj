@@ -3,6 +3,7 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../Muelle.Deploy/Muelle.Deploy.csproj" />
     <ProjectReference Include="../Muelle.Auth/Muelle.Auth.csproj" />
+    <ProjectReference Include="../Muelle.Notifications/Muelle.Notifications.csproj" />
     <ProjectReference Include="../Muelle.Registry/Muelle.Registry.csproj" />
     <ProjectReference Include="../Muelle.Telemetry/Muelle.Telemetry.csproj" />
     <ProjectReference Include="../Muelle.Updates/Muelle.Updates.csproj" />

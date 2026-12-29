@@ -13,10 +13,13 @@ public sealed class State
 
     public TelemetrySettings Telemetry { get; set => field = value ?? new(); } = new();
 
+    public NotificationSettings Notifications { get; set => field = value ?? new(); } = new();
+
     public State Clone() => new()
     {
         NextId = NextId,
         Telemetry = Telemetry, // es inmutable
+        Notifications = Notifications, // también
         Repos = [.. Repos.Select(x => x.Clone())],
         Stacks = [.. Stacks.Select(x => x.Clone())],
         Deployments = [.. Deployments.Select(x => x.Clone())],

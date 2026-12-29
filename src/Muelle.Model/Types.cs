@@ -46,6 +46,8 @@ public sealed class Stack
     public string HookSecret { get; set; } = "";
     /// <summary>Hash de la carpeta en el último commit visto.</summary>
     public string HeadTree { get; set; } = "";
+    /// <summary>Imágenes nuevas de las que ya se ha avisado, una por línea. La escribe Muelle.Notifications.</summary>
+    public string Announced { get; set; } = "";
 
     public Stack Clone() => (Stack)MemberwiseClone();
 }
@@ -92,4 +94,19 @@ public sealed record TelemetrySettings
     public bool Http { get; init; }
     /// <summary>Cabeceras que se añaden a cada envío, una por línea: "Nombre: valor". Pueden llevar credenciales.</summary>
     public string Headers { get; init; } = "";
+}
+
+/// <summary>A dónde se envían los avisos y de qué. Desactivados mientras nadie los configure.</summary>
+public sealed record NotificationSettings
+{
+    public bool Enabled { get; init; }
+    /// <summary>Con el formato de ntfy, en vez de un webhook genérico.</summary>
+    public bool Ntfy { get; init; } = true;
+    /// <summary>La del tema de ntfy o la del webhook. Quien la conoce puede leer o enviar avisos: no la registres.</summary>
+    public string Url { get; init; } = "";
+    /// <summary>Como las de la telemetría.</summary>
+    public string Headers { get; init; } = "";
+    public bool Deployments { get; init; } = true;
+    public bool Containers { get; init; } = true;
+    public bool Updates { get; init; } = true;
 }

@@ -1,7 +1,7 @@
 using Microsoft.AspNetCore.Http;
 using Muelle.Auth;
+using Muelle.Common;
 using Muelle.Model;
-using Muelle.Telemetry;
 
 namespace Muelle.Server;
 

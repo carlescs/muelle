@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Muelle.Auth;
 using Muelle.Deploy;
+using Muelle.Notifications;
 using Muelle.Server;
 using Muelle.Telemetry;
 using Muelle.Updates;
@@ -26,9 +27,11 @@ public sealed class Site(string url)
     public string Url => url;
 
     internal static HttpServer NewServer(Fixture f, CancellationToken stopping = default, TelemetryExporter? telemetry = null, string registry = "ghcr.io") =>
-        new(f.Engine, f.Users, new(f.Store, f.Engine.Docker, ""), telemetry ?? new(f.Store), stopping) { GitHubRegistry = registry };
+        new(f.Engine, f.Users, new(f.Store, f.Engine.Docker, ""), telemetry ?? new(f.Store), NewNotifier(f.Engine), stopping) { GitHubRegistry = registry };
 
-    internal static HttpServer NewServer(DeployEngine engine, AuthService users) => new(engine, users, new UpdateChecker(engine.Store, engine.Docker, ""), new(engine.Store), default);
+    internal static HttpServer NewServer(DeployEngine engine, AuthService users) => new(engine, users, new UpdateChecker(engine.Store, engine.Docker, ""), new(engine.Store), NewNotifier(engine), default);
+
+    private static Notifier NewNotifier(DeployEngine engine) => new(engine.Store, engine.Docker, new(engine.Store, engine.Docker, ""));
 
     public static Task<Site> UIAsync(Fixture f) => StartAsync(f.Test, NewServer(f).UI(0, blockPeers: false));
 

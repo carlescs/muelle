@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../Muelle.Docker/Muelle.Docker.csproj" />
+    <ProjectReference Include="../Muelle.Store/Muelle.Store.csproj" />
+    <ProjectReference Include="../Muelle.Updates/Muelle.Updates.csproj" />
+  </ItemGroup>
+</Project>

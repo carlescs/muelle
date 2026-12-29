@@ -11,6 +11,7 @@ using Muelle.Deploy;
 using Muelle.Docker;
 using Muelle.Git;
 using Muelle.Model;
+using Muelle.Notifications;
 using Muelle.Store;
 using Muelle.Telemetry;
 using Muelle.Updates;
@@ -21,7 +22,8 @@ namespace Muelle.Server;
 /// Ofrece la interfaz web, su API y los webhooks. stopping se cancela al apagar Muelle: cierra las
 /// conexiones que siguen abiertas y detiene las comprobaciones que un webhook dejó en marcha.
 /// </summary>
-public sealed partial class HttpServer(DeployEngine engine, AuthService users, UpdateChecker updates, TelemetryExporter telemetry, CancellationToken stopping)
+public sealed partial class HttpServer(DeployEngine engine, AuthService users, UpdateChecker updates, TelemetryExporter telemetry, Notifier notifier,
+    CancellationToken stopping)
 {
     private readonly StateStore store = engine.Store;
     private readonly GitClient git = engine.Git;
@@ -131,6 +133,8 @@ public sealed partial class HttpServer(DeployEngine engine, AuthService users, U
         Handle("DELETE", "/api/users/{id}", Role.Admin, DeleteUserAsync);
         Handle("GET", "/api/settings/telemetry", Role.Admin, _ => Task.FromResult<object?>(TelemetryNow()));
         Handle("PUT", "/api/settings/telemetry", Role.Admin, EditTelemetryAsync);
+        Handle("GET", "/api/settings/notifications", Role.Admin, _ => Task.FromResult<object?>(NotificationsNow()));
+        Handle("PUT", "/api/settings/notifications", Role.Admin, EditNotificationsAsync);
         Handle("GET", "/api/settings/registry", Role.Admin, _ => Task.FromResult<object?>(RegistryNow()));
         Handle("PUT", "/api/settings/registry", Role.Admin, RegistryLogInAsync);
         Handle("DELETE", "/api/settings/registry", Role.Admin, _ => Task.FromResult<object?>(RegistryLogOut()));
