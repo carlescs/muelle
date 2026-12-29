@@ -283,9 +283,9 @@ src/
   Muelle.Notifications/ avisos por ntfy o webhook
   Muelle.Telemetry/ envío a un colector de OpenTelemetry
   Muelle.Deploy/   cola, despliegue, vuelta atrás y vigilancia de Git
-  Muelle.Server/   rutas HTTP, webhooks e interfaz (static/)
+  Muelle.Server/   rutas HTTP, webhooks e interfaz ya compilada (static/)
 tests/             pruebas y sus utilidades comunes (Testkit/)
-web/               fuente de los estilos (Tailwind)
+web/               fuente de la interfaz (Angular y Tailwind)
 ```
 
 Las dependencias van en un solo sentido: `Server` → `Deploy` → `Store`, `Git`, `Docker` → `Model`, `Server` → `Updates` → `Store`, `Docker`, `Registry`, `Server` → `Registry`, `Server` → `Notifications` → `Updates`, `Store`, `Docker`, y `Server` → `Telemetry` → `Store`; `Events` no depende de ninguno. Para cambiar la base de datos, añade otro fichero `.sql`; no edites los ya publicados.
@@ -309,8 +309,10 @@ MUELLE_TEST_BINARY=/tmp/muelle/muelle dotnet test --solution Muelle.slnx --filte
 
 En `main` y en los pull requests, CI analiza el código con [Lydius](https://github.com/carlescs/lydius) y le envía la cobertura de las pruebas. Necesita el token de CI del proyecto en el secreto `LYDIUS_TOKEN` del repositorio; sin él, se salta el análisis. En un pull request, no superar el control de calidad hace fallar el job; en `main` no impide publicar la imagen.
 
-Los estilos usan Tailwind. El CSS generado, `src/Muelle.Server/static/style.css`, está en el repositorio, así que para compilar Muelle basta con el SDK de .NET (con AOT, además clang). Si cambias `web/style.css` o las clases de `index.html` y `app.js`, regenéralo y súbelo también (CI lo comprueba):
+La interfaz está en `web/`: es una aplicación de Angular con estilos de Tailwind y necesita Node 22.22.3 o posterior, o 24.15 o posterior. Lo que genera, `src/Muelle.Server/static/`, está en el repositorio, así que para compilar Muelle basta con el SDK de .NET (con AOT, además clang). Si cambias algo de `web/`, regenéralo y súbelo también (CI lo comprueba):
 
 ```bash
 cd web && npm ci --ignore-scripts && npm run build
 ```
+
+`npm test` ejecuta sus pruebas y `npm run format` le da formato. Para desarrollar, `npm start` la sirve en `http://localhost:4200`, se recarga con cada cambio y envía la API a un Muelle en marcha en el puerto 8080.

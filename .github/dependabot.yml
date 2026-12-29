@@ -9,11 +9,15 @@ updates:
   - package-ecosystem: dotnet-sdk
     directory: /
     schedule: {interval: weekly}
-  # Tras actualizar Tailwind hay que regenerar el CSS (npm run build en web/).
+  # Tras actualizar algo hay que regenerar la interfaz (npm run build en web/).
   - package-ecosystem: npm
     directory: /web
     schedule: {interval: weekly}
+    # Cambia lo que lleva la imagen: con «fix» se publica una versión.
+    commit-message: {prefix: fix, prefix-development: build, include: scope}
     groups:
+      # Tienen que ir a la par, también con la versión de TypeScript que admiten.
+      angular: {patterns: ['@angular/*', 'typescript']}
       tailwind: {patterns: ['*tailwind*']}
   - package-ecosystem: github-actions
     directory: /
