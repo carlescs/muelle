@@ -1,6 +1,6 @@
 import { Component, computed, inject, input, linkedSignal, output } from '@angular/core';
 import { Api } from '../core/api';
-import { Deployment, ReleaseNotes, ServiceUpdate, UpdateCheck } from '../core/models';
+import { Deployment, PullRequest, ReleaseNotes, ServiceUpdate, UpdateCheck } from '../core/models';
 import { Session } from '../core/session';
 import { Toaster } from '../core/toaster';
 import { Action } from '../shared/action';
@@ -59,6 +59,19 @@ import { ReleaseNotesPanel } from './release-notes-panel';
                   Novedades
                 </button>
               }
+              @if (pulls().get(s.image); as pull) {
+                <a class="self-center" target="_blank" rel="noreferrer" [href]="pull.url">
+                  Ver PR #{{ pull.number }}
+                </a>
+              } @else if (session.can('operator') && canPropose() && s.newerTag) {
+                <button
+                  title="Propone el cambio de tag en GitHub"
+                  [attr.aria-label]="'Crear PR para ' + s.service"
+                  [appAction]="() => propose(s)"
+                >
+                  Crear PR
+                </button>
+              }
               @if (session.can('operator') && installable(s)) {
                 <button
                   [attr.aria-label]="'Actualizar ' + s.service"
@@ -89,6 +102,7 @@ import { ReleaseNotesPanel } from './release-notes-panel';
 export class UpdatesSection {
   readonly stack = input.required<string>();
   readonly updates = input.required<UpdateCheck | null>();
+  readonly canPropose = input.required<boolean>();
   readonly deployments = input.required<Deployment[]>();
   readonly checked = output<UpdateCheck>();
 
@@ -112,6 +126,12 @@ export class UpdatesSection {
     computation: () => new Map(),
   });
 
+  /** Los pull requests abiertos desde aquí, por imagen: uno vale para todos los servicios que la usan. */
+  protected readonly pulls = linkedSignal<string, ReadonlyMap<string, PullRequest>>({
+    source: this.stack,
+    computation: () => new Map(),
+  });
+
   /** Ya está en cola o en marcha. */
   protected updating(s: ServiceUpdate): boolean {
     return this.active().some((d) => !d.services || d.services.includes(s.service));
@@ -120,6 +140,13 @@ export class UpdatesSection {
   protected async update(service: string): Promise<void> {
     await this.deployer.updateService(this.stack(), service);
     this.toaster.show(`Actualización de ${service} en cola`);
+  }
+
+  protected async propose(s: ServiceUpdate): Promise<void> {
+    const path = `/api/stacks/${this.stack()}/pull-request`;
+    const pull = await this.api.post<PullRequest>(path, { service: s.service });
+    this.pulls.update((now) => new Map(now).set(s.image, pull));
+    this.toaster.show(`PR #${pull.number} ${pull.existing ? 'ya estaba abierto' : 'creado'}`);
   }
 
   protected readonly updateAll = () => this.deployer.deploy(this.stack());
@@ -138,6 +165,7 @@ export class UpdatesSection {
   protected readonly check = async () => {
     const updates = await this.api.post<UpdateCheck>(`/api/stacks/${this.stack()}/updates`);
     this.notes.set(new Map());
+    this.pulls.set(new Map());
     this.checked.emit(updates);
     const count = updates.services.filter(hasUpdate).length;
     this.toaster.show(updateCount(count) || 'No hay imágenes nuevas');

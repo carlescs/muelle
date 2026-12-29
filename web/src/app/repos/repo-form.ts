@@ -24,7 +24,7 @@ import { filled, httpUrl } from '../shared/validators';
       </div>
       <app-field
         label="Token de acceso"
-        hint="Solo para repositorios privados. En GitHub, un token «fine-grained» con permiso Contents de solo lectura."
+        hint="Para repositorios privados. En GitHub, un token «fine-grained» con permiso Contents de solo lectura. Con Contents y Pull requests de lectura y escritura, Muelle también puede crear los PR que actualizan imágenes."
       >
         <input type="password" autocomplete="off" [formField]="form.token" />
       </app-field>

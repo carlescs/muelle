@@ -11,7 +11,7 @@ Despliega stacks de Docker Compose desde Git en un NAS Synology. Dos contenedore
 - **Usuarios y roles.** Cada despliegue manual guarda quién lo lanzó.
 - **En tiempo real.** El estado, los contenedores y el registro se actualizan solos en cuanto cambian.
 - **Avisos en el móvil.** Te [avisa](#avisos) si falla un despliegue o se cae un contenedor.
-- **Imágenes nuevas.** Avisa de las [actualizaciones](#actualizaciones-de-imágenes) y enseña sus notas de versión.
+- **Imágenes nuevas.** Avisa de las [actualizaciones](#actualizaciones-de-imágenes) y enseña sus notas de versión. En GitHub, [crea el pull request](#crear-el-pull-request) que cambia el tag.
 - **Cambios a mano.** Dice qué contenedores ya [no están como los desplegó](#cambios-hechos-fuera-de-muelle), y al desplegar los corrige.
 - **Simulación.** Enseña qué contenedores se crearían o recrearían, sin tocarlos.
 
@@ -85,7 +85,7 @@ Los registros de cada despliegue y las copias de Git están en `data/`. Si viene
 
 ## Adoptar stacks que ya funcionan
 
-1. En **Ajustes › Repositorios**, añade el repositorio. Si es privado, usa un token *fine-grained* de GitHub con permiso *Contents: read-only*.
+1. En **Ajustes › Repositorios**, añade el repositorio. Si es privado, usa un token *fine-grained* de GitHub con permiso *Contents: read-only*; para [crear pull requests](#crear-el-pull-request) necesita más.
 2. Pulsa **Elegir stacks**. El nombre debe ser el del proyecto que ya existe en el NAS (`docker compose ls -a`). Los que coinciden salen como «ya funciona en el NAS».
 3. Si el `.env` del NAS no es igual que el de Git, copia las diferencias en **Variables de entorno**. Muelle usa el `.env` de Git más lo que pongas ahí, no el fichero que tengas en otra carpeta del NAS.
 4. Pulsa **Simular**, revisa el resultado y despliega.
@@ -172,7 +172,7 @@ sudo docker exec -it -e HOME=/volume1/docker/muelle/data/home muelle docker logi
 Cada 6 horas, y cuando un stack cambia de imágenes, Muelle pregunta a los registros si hay algo nuevo. No descarga ni despliega nada: lo enseña en la lista de stacks, con el servicio y la versión nueva, y en la página de cada stack, donde también se puede comprobar al momento. Distingue dos casos:
 
 - **El mismo tag apunta a otra imagen** (`:latest`, `:18-alpine`): se instala con un botón, servicio a servicio (**Actualizar**) o en el stack entero (**Actualizar todo**, que es un despliegue normal).
-- **Hay un tag con una versión más alta** (`v3.1.2` → `v3.2.0`): cambia el tag en Git. Solo se comparan tags con la misma forma, así que `18-alpine` avisa de `19-alpine`, pero no de `19` ni de `19.1-alpine`.
+- **Hay un tag con una versión más alta** (`v3.1.2` → `v3.2.0`): hay que cambiarlo en Git, a mano o con [**Crear PR**](#crear-el-pull-request). Solo se comparan tags con la misma forma, así que `18-alpine` avisa de `19-alpine`, pero no de `19` ni de `19.1-alpine`.
 
 Al actualizar un servicio, los demás siguen como están y se usa el compose del último despliegue correcto, no los cambios de Git pendientes. Si otro servicio usa su red, su IPC o sus procesos (`network_mode: service:vpn`), o depende de él con `restart: true`, se recrea o reinicia con él. Varias actualizaciones seguidas del mismo stack se juntan en una. Queda en el historial como cualquier despliegue, con su vuelta atrás. Si el último despliegue del stack entero falló, primero hay que repetirlo.
 
@@ -186,6 +186,15 @@ No se comprueban las imágenes construidas en el NAS ni las que quedan fijadas p
 ```
 
 Si no se sabe qué versión está en marcha, se enseñan las cinco últimas. GitHub admite 60 consultas por hora sin identificarse; para tener más, o para leer repositorios privados, pon en `.env` un token en `MUELLE_GITHUB_TOKEN`.
+
+### Crear el pull request
+
+Si el repositorio está en GitHub y tiene token, **Crear PR** propone el cambio de tag por ti. Al fusionarlo, el stack se despliega como con cualquier otro cambio en Git. Muelle nunca escribe en la rama que despliega: crea otra, `muelle/<stack>/<imagen>-<tag>`.
+
+- **Permisos.** El token *fine-grained* necesita *Contents* y *Pull requests* de lectura y escritura, solo en ese repositorio. Cámbialo en **Ajustes › Repositorios**.
+- **Qué cambia.** Solo el fichero compose del stack, en todos los servicios que usan esa misma imagen. Si el compose fija el digest, pone el de la versión nueva.
+- **Qué no puede cambiar.** Un tag que sale de una variable (`image: app:${VERSION}`) o de otro fichero (`include`, `extends`). Muelle lo dice y no crea nada.
+- Si el PR ya está abierto, enseña ese en vez de crear otro. Los de versiones anteriores que sigan abiertos los cierras tú.
 
 ## Avisos
 
@@ -243,6 +252,7 @@ El tag llega al compose en la variable que elijas en el stack (`LYDIUS_VERSION`,
 - Muelle usa el socket de Docker: quien entre en la web, o pueda escribir en un repositorio con despliegue automático, controla el NAS. No publiques el puerto 8085 en internet.
 - El token de Git, las variables, los secretos y las cabeceras de la telemetría y de los avisos se guardan sin cifrar en la base de datos. Protege sus copias de seguridad. Las credenciales de los registros de imágenes tampoco se cifran: están en `home/.docker/config.json`, en la carpeta de datos. Las contraseñas de los usuarios se guardan con Argon2id.
 - Si tu proxy no es un contenedor, `MUELLE_BLOCK_CONTAINERS=true` cierra la interfaz a los demás contenedores de sus redes. Con Traefik, déjalo en `false`.
+- Un token que puede [crear pull requests](#crear-el-pull-request) también puede escribir en la rama que se despliega, y quien lo robe controlaría el NAS. Dáselo a un solo repositorio, con caducidad, y protege la rama en GitHub.
 - Con token, Git no sigue redirecciones, para no entregarlo a otro servidor. Usa la URL definitiva del repositorio (en GitLab, acabada en `.git`).
 - Los compose no pueden usar `provider` ni `include` remotos (`oci://` o Git): ejecutarían o traerían código ajeno al repositorio, incluso al simular.
 

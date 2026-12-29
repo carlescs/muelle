@@ -38,6 +38,7 @@ function detail(...deployments: Deployment[]): StackDetail {
     },
     deployments,
     updates: null,
+    canPropose: true,
     containers: [],
   };
 }
@@ -133,6 +134,28 @@ describe('StackPage', () => {
       autoDeploy: true,
       autoRollback: true,
     });
+  });
+
+  it('crea un solo PR para los servicios con la misma imagen', async () => {
+    const services = ['web', 'worker'].map((service) => ({
+      service,
+      image: 'app:1',
+      rebuilt: false,
+      pinned: false,
+      newerTag: '2',
+    }));
+    await answer({
+      ...detail(deployment(1, 'success')),
+      updates: { checked: '2026-01-01T00:00:00Z', services },
+    });
+    page.querySelector<HTMLButtonElement>('[aria-label="Crear PR para worker"]')!.click();
+    const url = 'https://github.com/yo/stacks/pull/7';
+    const sent = http.expectOne('/api/stacks/web/pull-request');
+    expect(sent.request.body).toEqual({ service: 'worker' });
+    sent.flush({ number: 7, url, existing: false });
+    await settle();
+    expect(page.querySelector('[aria-label^="Crear PR"]')).toBeNull();
+    expect(page.querySelectorAll(`a[href="${url}"]`).length).toBe(2);
   });
 
   it('actualiza un solo servicio y no lo ofrece mientras está en marcha', async () => {

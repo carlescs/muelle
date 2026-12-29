@@ -9,6 +9,7 @@ using Muelle.Deploy;
 using Muelle.Docker;
 using Muelle.Git;
 using Muelle.Model;
+using Muelle.Updates;
 
 namespace Muelle.Server;
 
@@ -97,7 +98,7 @@ public sealed partial class HttpServer
         return new StackDetail
         {
             Stack = x, Summary = View(st, x, drift), Deployments = [.. st.Deployments.Where(d => d.Stack == x.Name).Reverse()],
-            Updates = updates.Result(x.Name), Containers = containers, DockerError = error,
+            Updates = updates.Result(x.Name), CanPropose = UpdateChecker.CanPropose(st.Repo(x.RepoId)), Containers = containers, DockerError = error,
         };
     }
 
@@ -186,6 +187,13 @@ public sealed partial class HttpServer
             throw new UserError(ErrorKind.Unavailable, "No se ha podido comprobar: " + why);
         }
         return updates.Result(name);
+    }
+
+    /// <summary>Abre en GitHub un pull request con el tag nuevo de un servicio.</summary>
+    private async Task<object?> ProposeUpdateAsync(HttpContext c)
+    {
+        var input = await c.JsonAsync(ServerJson.Default.ProposeInput);
+        return await updates.ProposeAsync(c.Route("name"), input.Service, c.RequestAborted);
     }
 
     private async Task<object?> ReleaseNotesAsync(HttpContext c)
