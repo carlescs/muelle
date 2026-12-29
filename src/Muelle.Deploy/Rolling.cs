@@ -21,7 +21,11 @@ public sealed partial class DeployEngine
             // Las dependencias que han cambiado se recrean antes, pero sin arrancarlas: lo hace el `up`
             // de RollServiceAsync, que respeta el orden y las condiciones de depends_on.
             var deps = cfg.Dependencies(name).Except(pending).Where(x => only.Length == 0 || only.Contains(x)).ToArray();
-            if (deps.Length > 0) await c.RunAsync(ct, ["up", "--no-start", "--no-build", "--no-deps", .. deps]);
+            if (deps.Length > 0)
+            {
+                halfway = true;
+                await c.RunAsync(ct, ["up", "--no-start", "--no-build", "--no-deps", .. deps]);
+            }
             await RollServiceAsync(c, name, cfg.Replicas(name), only.Length == 0, ct);
         }
     }
@@ -87,6 +91,7 @@ public sealed partial class DeployEngine
             await DiscardAsync(c, IsNew, problems, limit.Token);
             throw new Failure(string.Join('\n', problems), e);
         }
+        halfway = true; // hasta aquí seguía el antiguo; si ahora falla otro servicio, quedan versiones mezcladas
         c.Log.WriteLine($"{name} responde. Retirando {string.Join(", ", old.Select(x => x.Name))}");
         await docker.RetireAsync(old.Select(x => x.Name), ct);
     }

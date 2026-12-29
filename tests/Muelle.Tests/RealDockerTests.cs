@@ -164,6 +164,37 @@ public class DockerCrashTest : RealDockerTest
     }
 }
 
+public class DockerAutoRollbackTest : RealDockerTest
+{
+    [Fact]
+    public async Task FailedDeploymentRollsBack()
+    {
+        const string n = "muelletest-auto";
+        static Dictionary<string, string> Files(string command) => new()
+        {
+            ["auto/compose.yaml"] = $"services:\n  app:\n    image: busybox:1.36\n    command: {command}\n    stop_grace_period: 0s\n    volumes: ['./conf.txt:/conf.txt:ro']\n",
+            ["auto/conf.txt"] = command,
+        };
+        var f = await FixtureAsync(n, Files("sleep 600"));
+        await f.Store.UpdateAsync(s => s.Stacks[0].AutoRollback = true);
+        var good = await f.DeployAsync(new() { Stack = n });
+        Assert.Equal(Status.Success, good.Status);
+        await f.Source.CommitAsync(Files("sh -c 'exit 3'"));
+
+        await f.Engine.EnqueueAsync(new() { Stack = n, Trigger = "git" });
+        using var stop = new CancellationTokenSource();
+        var work = f.Engine.WorkAsync(stop.Token);
+        await UntilAsync("no vuelve atrás", () => f.Store.Snapshot().Deployments is [_, _, { Finished: not null }], 60);
+        await stop.CancelAsync();
+        await work;
+        var (broken, back) = (f.Store.Snapshot().Deployments[1], f.Store.Snapshot().Deployments[2]);
+        Assert.Equal((Status.Failed, Status.Success), (broken.Status, back.Status));
+        Assert.Equal((Triggers.AutoRollback, good.Id, good.Commit), (back.Trigger, back.RollbackOf, back.Commit));
+        Assert.Equal("running", await InspectAsync(n + "-app-1", "{{.State.Status}}"));
+        Assert.Equal("sleep 600", await ReadAsync(n + "-app-1", "/conf.txt"));
+    }
+}
+
 public class DockerBuildTest : RealDockerTest
 {
     [Fact]
@@ -356,5 +387,20 @@ public class DockerServiceUpdateTest : RealDockerTest
         Assert.Equal((after["app"], after["lado"], after["otro"]), (last["app"], last["lado"], last["otro"]));
 
         Assert.Equal(Status.Failed, (await f.DeployAsync(new() { Stack = n, Services = ["nada"] })).Status);
+
+        // Si la imagen nueva no arranca, solo vuelve atrás ese servicio.
+        await f.Store.UpdateAsync(st => st.Stacks[0].AutoRollback = true);
+        await MoveTagAsync("hello-world:latest");
+        var broken = await f.Engine.EnqueueAsync(new() { Stack = n, Trigger = "manual", Services = ["otro"] });
+        using var stop = new CancellationTokenSource();
+        var work = f.Engine.WorkAsync(stop.Token);
+        await UntilAsync("no vuelve atrás", () => f.Store.Snapshot().Deployments[^1] is { RollbackOf: not 0, Finished: not null }, 60);
+        await stop.CancelAsync();
+        await work;
+        Assert.Equal(Status.Failed, f.Store.Snapshot().Deployment(broken)!.Status);
+        Assert.Equal(Status.Success, f.Store.Snapshot().Deployments[^1].Status);
+        var back = await NowAsync();
+        Assert.Equal(last["otro"].Image, back["otro"].Image);
+        Assert.Equal((last["app"], last["lado"], last["seguido"]), (back["app"], back["lado"], back["seguido"]));
     }
 }

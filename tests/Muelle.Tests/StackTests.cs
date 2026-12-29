@@ -49,9 +49,9 @@ public class StackTests : Test
         await s.ExpectAsync(400, admin, "PUT", "/api/stacks/a", "{");
         await s.ExpectAsync(400, admin, "PUT", "/api/stacks/a", """{"tagVar":"1 MAL"}""");
         await s.ExpectAsync(404, admin, "PUT", "/api/stacks/nada", """{"tagVar":"T"}""");
-        await s.ExpectAsync(200, admin, "PUT", "/api/stacks/a", """{"tagVar":"T","env":"A=1\r\nB=2","autoDeploy":false}""");
+        await s.ExpectAsync(200, admin, "PUT", "/api/stacks/a", """{"tagVar":"T","env":"A=1\r\nB=2","autoDeploy":false,"autoRollback":true}""");
         var x = f.Store.Snapshot().Stacks[0];
-        Assert.Equal(("T", "A=1\nB=2", false), (x.TagVar, x.Env, x.AutoDeploy));
+        Assert.Equal(("T", "A=1\nB=2", false, true), (x.TagVar, x.Env, x.AutoDeploy, x.AutoRollback));
     }
 
     [Fact]

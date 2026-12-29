@@ -5,6 +5,7 @@ Despliega stacks de Docker Compose desde Git en un NAS Synology. Dos contenedore
 - **Un repositorio, muchos stacks.** Solo se redespliega el stack cuya carpeta cambia.
 - **Tres disparadores:** el botón de la web, un cambio en Git (sondeo o webhook) y una llamada desde CI, con o sin tag.
 - **Vuelta atrás real.** Cada despliegue guarda el digest exacto de sus imágenes, así que funciona aunque uses `:latest`.
+- **Vuelve sola, si lo pides.** Si una versión nueva no arranca, Muelle [recupera la anterior](#volver-atrás-si-falla).
 - **Comprueba el resultado.** Un despliegue solo es correcto si los contenedores arrancan, superan su healthcheck y no se reinician.
 - **Sin corte, si lo pides.** El contenedor antiguo sigue sirviendo hasta que el nuevo [supera su healthcheck](#actualizar-sin-corte).
 - **Usuarios y roles.** Cada despliegue manual guarda quién lo lanzó.
@@ -132,6 +133,17 @@ Ten en cuenta que:
 - Al detener el antiguo, Traefik puede enviarle alguna petición hasta que se entera. Para no perder ninguna, pon al router un middleware `retry` y arranca Traefik con `--serverstransport.forwardingtimeouts.dialtimeout=500ms`: sin lo segundo, esa petición espera hasta 30 segundos.
 - Los servicios de un solo uso de los que depende, como una migración, pueden ejecutarse más de una vez en el mismo despliegue.
 
+### Volver atrás si falla
+
+Con **Volver atrás si falla**, en la configuración de cada stack, un despliegue que deja los contenedores sin funcionar se deshace solo: Muelle vuelve al último correcto, con su compose y sus imágenes exactas. Está desactivado mientras no lo marques.
+
+- **No recupera los datos.** Si la versión nueva migra la base de datos y después falla, la anterior puede no funcionar con ella. No lo actives en esos stacks.
+- **Solo si hace falta.** Si el despliegue falla antes de tocar los contenedores, por ejemplo al descargar o construir una imagen, la versión anterior sigue en marcha y no hay nada que deshacer.
+- **Una sola vez.** Si la vuelta atrás también falla, no se repite. Tampoco se lanza si ya espera otro despliegue del stack entero, que es más nuevo.
+- **Solo lo que cambiaba.** Si falla la [actualización de un servicio](#actualizaciones-de-imágenes), los demás siguen como están.
+- La vuelta atrás pasa delante de los demás stacks en cola y aparece en el historial como «Vuelta atrás automática». Lo que ha fallado sigue sin desplegar hasta el siguiente cambio en Git.
+- No actúa si Muelle se reinicia a mitad de un despliegue, ni si el servicio falla después de darse por bueno.
+
 ### Imágenes privadas
 
 Para usar imágenes privadas de ghcr.io, un administrador inicia sesión en **Ajustes › Imágenes** con su usuario de GitHub y un token *classic* con permiso `read:packages` (ghcr.io no admite los *fine-grained*). Muelle comprueba las credenciales antes de guardarlas y las usa para desplegar y para buscar actualizaciones.
@@ -170,6 +182,7 @@ Muelle puede avisarte de lo que pasa cuando no miras la web. Un administrador lo
 | --- | --- | --- |
 | Despliegues | Uno falla o se interrumpe | `deployment.failed` |
 | | El primero correcto después de un fallo | `deployment.recovered` |
+| | Muelle ha [vuelto solo](#volver-atrás-si-falla) a la versión anterior | `deployment.rolled_back` |
 | Contenedores | Uno lleva 2 minutos parado con error, reiniciándose o sin superar su healthcheck | `container.down` |
 | | Lleva 2 minutos funcionando de nuevo | `container.recovered` |
 | Imágenes nuevas | Hay una [actualización](#actualizaciones-de-imágenes) de la que aún no se ha avisado | `updates.available` |
@@ -237,7 +250,7 @@ Con `MUELLE_BIND=127.0.0.1` en `.env`, el puerto 8085 deja de estar abierto en l
 - La vuelta atrás recupera compose e imágenes, no los datos: una migración de base de datos no se deshace. Usa las variables de Muelle actuales, no las de entonces.
 - Si falla la descarga de las imágenes por un corte del registro, se intenta hasta tres veces. Si la imagen no existe, falta permiso o se alcanza el límite de descargas, falla a la primera.
 - Un despliegue que falla no se reintenta solo: espera a otro cambio en la carpeta del stack o a que lo lances a mano. Los [avisos](#avisos) lo dicen.
-- Si un despliegue falla no se vuelve atrás solo. La excepción son los servicios con [`muelle.rolling`](#actualizar-sin-corte), que conservan la versión anterior si la nueva no responde.
+- Si un despliegue falla no se vuelve atrás solo, salvo que lo [actives en el stack](#volver-atrás-si-falla). Los servicios con [`muelle.rolling`](#actualizar-sin-corte) conservan siempre la versión anterior si la nueva no responde.
 - Muelle no se despliega a sí mismo. Para actualizarlo: `sudo docker compose pull && sudo docker compose up -d`.
 
 ## Configuración

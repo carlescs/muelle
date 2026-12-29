@@ -39,6 +39,7 @@ Un proyecto por capa en `src/`, con las dependencias en un solo sentido: `Server
 - El sondeo decide qué redesplegar comparando el hash del árbol Git de la carpeta del stack (`HeadTree`), no el commit.
 - El override añade la etiqueta `muelle.config` con el hash de los ficheros montados, porque Compose no recrea el contenedor si solo cambia su contenido.
 - Los servicios con la etiqueta `muelle.rolling` pasan antes por `Rolling.cs`, que usa `--dry-run` para saber qué recrearía Compose. Después se ejecuta el `up` normal.
+- Con `Stack.AutoRollback`, `SaveResultAsync` encola la vuelta atrás en la misma transacción que guarda el fallo, solo si `halfway` indica que se llegó a tocar los contenedores.
 - `PreviewAsync` trabaja en `<datos>/check` y no debe tocar los contenedores.
 
 **Programas externos.** `Git` y `Docker` llaman a los ejecutables, no a bibliotecas. Su entorno es la lista cerrada de `Commands`, para que las variables de Muelle no entren en la interpolación de Compose. La salida de `Compose.ConfigAsync` contiene secretos: no la registres.

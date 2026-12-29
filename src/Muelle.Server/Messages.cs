@@ -71,6 +71,7 @@ internal sealed class StackInput
     public string Env { get; set => field = value ?? ""; } = "";
     public string TagVar { get; set => field = value ?? ""; } = "";
     public bool AutoDeploy { get; set; }
+    public bool AutoRollback { get; set; }
 }
 
 internal sealed class DeployInput

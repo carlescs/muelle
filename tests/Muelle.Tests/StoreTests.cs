@@ -29,9 +29,9 @@ public class StoreTests : Test
         Assert.Equal(DateTimeKind.Utc, d.Created.Kind);
         // f.Store tiene ahora una revisión atrasada: debe recargar, no pisar lo nuevo.
         await st.UpdateAsync(s => s.Stacks[0].TagVar = "NUEVA");
-        await f.Store.UpdateAsync(s => s.Stacks[0].AutoDeploy = false);
+        await f.Store.UpdateAsync(s => (s.Stacks[0].AutoDeploy, s.Stacks[0].AutoRollback) = (false, true));
         var x = f.Store.Snapshot().Stacks[0];
-        Assert.Equal(("NUEVA", false), (x.TagVar, x.AutoDeploy));
+        Assert.Equal(("NUEVA", false, true), (x.TagVar, x.AutoDeploy, x.AutoRollback));
         await f.Store.UpdateAsync(s => s.Stacks = []);
         Assert.Equal([0L], await f.Db.QueryAsync("SELECT count(*) FROM deployments", r => r.GetInt64(0), Ct));
     }

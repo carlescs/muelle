@@ -73,6 +73,19 @@ public sealed class State
     }
 
     /// <summary>
+    /// Tras un despliegue que ha dejado los contenedores a medias, encola la vuelta al último correcto
+    /// si el stack lo pide, solo de los servicios que se actualizaban. No lo hace si lo que falla es una
+    /// vuelta atrás, que daría vueltas sin fin, ni si ya espera otro despliegue del stack entero, que es
+    /// más nuevo y puede traer el arreglo. Uno de servicios sueltos no arregla el resto: se sustituye.
+    /// </summary>
+    public void EnqueueAutoRollback(Deployment failed)
+    {
+        if (Stack(failed.Stack) is not { AutoRollback: true } || failed.RollbackOf != 0) return;
+        if (Last(failed.Stack, d => d.Status == Status.Queued) is { Services.Count: 0 } || LastSuccess(failed.Stack) is not { } target) return;
+        Enqueue(new() { Stack = failed.Stack, Trigger = Triggers.AutoRollback, Tag = target.Tag, RollbackOf = target.Id, Services = failed.Services });
+    }
+
+    /// <summary>
     /// Descarta historial antiguo, conservando siempre el último éxito, y devuelve los
     /// identificadores eliminados.
     /// </summary>

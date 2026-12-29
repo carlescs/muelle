@@ -23,6 +23,7 @@ function detail(...deployments: Deployment[]): StackDetail {
       env: 'A=1',
       tagVar: 'TAG',
       autoDeploy: true,
+      autoRollback: false,
       hookSecret: 's',
     },
     summary: {
@@ -114,6 +115,23 @@ describe('StackPage', () => {
     expect(page.querySelector('pre.log')).toBeNull();
     await reload(detail(deployment(6, 'running'), deployment(5, 'success')));
     expect(page.querySelector('pre.log')).not.toBeNull();
+  });
+
+  it('guarda si debe volver atrás y dice cuándo ha sido automático', async () => {
+    const back = { ...deployment(3, 'success'), trigger: 'auto-rollback' as const, rollbackOf: 1 };
+    await answer(detail(back, deployment(2, 'failed')));
+    expect(page.textContent).toContain('Vuelta atrás automática a #1');
+
+    page.querySelectorAll<HTMLInputElement>('.check input')[1].click();
+    page.querySelector('form')!.dispatchEvent(new Event('submit'));
+    await settle();
+    const { request } = http.expectOne((r) => r.method === 'PUT');
+    expect(request.body).toEqual({
+      env: 'A=1',
+      tagVar: 'TAG',
+      autoDeploy: true,
+      autoRollback: true,
+    });
   });
 
   it('actualiza un solo servicio y no lo ofrece mientras está en marcha', async () => {

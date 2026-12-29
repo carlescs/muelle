@@ -108,6 +108,37 @@ public class NotificationTests : Test
         Assert.Equal(2, inbox.Received.Count);
     }
 
+    [Fact]
+    public async Task AutoRollback()
+    {
+        var (f, inbox, _) = await StartAsync();
+        await FakeContainerAsync(f, Up);
+        await f.Store.UpdateAsync(st => st.Stacks[0].AutoRollback = true);
+        var good = await DeployedAsync(f, Status.Success);
+        async Task<int> BreakAsync()
+        {
+            var id = await f.Engine.EnqueueAsync(new() { Stack = "a", Trigger = "git" });
+            var back = 0;
+            await f.Store.UpdateAsync(st =>
+            {
+                var d = st.Deployment(id)!;
+                (d.Status, d.Error, d.Finished) = (Status.Failed, "no arranca", DateTime.UtcNow);
+                st.EnqueueAutoRollback(d);
+                back = st.NextId;
+            });
+            return back;
+        }
+        await EndAsync(f, await BreakAsync(), Status.Success);
+        await UntilAsync("no avisa de la vuelta atrás", () => inbox.Events is ["deployment.failed a", "deployment.rolled_back a"]);
+        Assert.Contains($"vuelve solo al despliegue #{good}", inbox.Message(0));
+        Assert.Contains("sigue sin desplegar", inbox.Message(1));
+
+        await EndAsync(f, await BreakAsync(), Status.Failed, "tampoco");
+        await UntilAsync("no avisa de que falla la vuelta atrás", () => inbox.Received.Count == 4);
+        Assert.Contains("ha fallado la vuelta atrás", inbox.Received.Last().Body.GetProperty("title").GetString());
+        Assert.Contains("No se reintenta solo", inbox.Message(3));
+    }
+
     /// <summary>Al arrancar solo es noticia lo que ha cortado el reinicio.</summary>
     [Fact]
     public async Task InterruptedByRestart()

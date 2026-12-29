@@ -122,6 +122,82 @@ public class DeployTests : Test
         Assert.Equal((Status.Success, good.Commit), (back.Status, back.Commit));
     }
 
+    /// <summary>Ejecuta la cola hasta vaciarla y devuelve los despliegues por orden de ejecución, como stack:origen:estado.</summary>
+    private static async Task<string[]> DrainAsync(Fixture f, params string[] stacks)
+    {
+        var before = f.Store.Snapshot().NextId;
+        foreach (var name in stacks) await f.Engine.EnqueueAsync(new() { Stack = name, Trigger = "manual" });
+        using var stop = new CancellationTokenSource();
+        var work = f.Engine.WorkAsync(stop.Token);
+        await UntilAsync("la cola no se vacía", () => f.Store.Snapshot().Deployments.TrueForAll(d => d.Finished != null));
+        await stop.CancelAsync();
+        await work;
+        return [.. f.Store.Snapshot().Deployments.Where(d => d.Id > before).OrderBy(d => d.Started).Select(d => $"{d.Stack}:{d.Trigger}:{d.Status}")];
+    }
+
+    [Fact]
+    public async Task RollsBackOnlyWhatItBroke()
+    {
+        var f = await FixtureAsync("a", "b");
+        (f.Engine.HealthTimeout, f.Engine.Stable) = (TimeSpan.FromSeconds(1), TimeSpan.Zero);
+        await FakeComposeAsync(f, "nada");
+        var good = await f.DeployAsync(new() { Stack = "a", Tag = "v1" });
+
+        await FakeComposeAsync(f, "*\" up -d \"*");
+        Assert.Equal(["a:manual:Failed"], await DrainAsync(f, "a")); // no se ha pedido
+        await f.Store.UpdateAsync(st => st.Stacks.ForEach(s => s.AutoRollback = true));
+
+        // Pasa delante de lo que ya esperaba y, si también falla, no se repite. b no tiene a dónde volver.
+        Assert.Equal(["a:manual:Failed", "a:auto-rollback:Failed", "b:manual:Failed"], await DrainAsync(f, "a", "b"));
+        var back = f.Store.Snapshot().Last("a", d => d.Trigger == Triggers.AutoRollback)!;
+        Assert.Equal((good.Id, "v1", good.Commit), (back.RollbackOf, back.Tag, back.Commit));
+
+        // Lo que falla antes de tocar los contenedores los deja como estaban.
+        const string built = """{"services":{"app":{"build":{} }}}""";
+        foreach (var (fail, config) in new[] { ("*\" pull \"*", "{}"), ("*\" build\"", built), ("*\" build\"", Rolling), ("*\"--dry-run up\"*", Rolling) })
+        {
+            await FakeComposeAsync(f, fail, config);
+            Assert.Equal(["a:manual:Failed"], await DrainAsync(f, "a"));
+        }
+        // Con sustitución sin corte también se puede quedar a medias.
+        await FakeComposeAsync(f, "*\"--no-deps db\"", Rolling);
+        Assert.Equal(["a:manual:Failed", "a:auto-rollback:Failed"], await DrainAsync(f, "a"));
+    }
+
+    [Fact]
+    public void AutoRollbackYieldsToNewerDeployment()
+    {
+        var st = new State { Stacks = [new() { Name = "a", AutoRollback = true }] };
+        st.Enqueue(new() { Stack = "a" }).Status = Status.Success;
+        var failed = st.Enqueue(new() { Stack = "a" });
+        failed.Status = Status.Failed;
+        var newer = st.Enqueue(new() { Stack = "a", Trigger = "git" });
+        st.EnqueueAutoRollback(failed);
+        Assert.Equal((3, Status.Queued), (st.Deployments.Count, newer.Status));
+    }
+
+    /// <summary>Una actualización de servicios sueltos no arregla un stack a medias: la vuelta atrás la sustituye.</summary>
+    [Fact]
+    public void AutoRollbackReplacesServiceUpdate()
+    {
+        var st = new State { Stacks = [new() { Name = "a", AutoRollback = true }] };
+        st.Enqueue(new() { Stack = "a" }).Status = Status.Success;
+        var failed = st.Enqueue(new() { Stack = "a" });
+        failed.Status = Status.Failed;
+        var update = st.Enqueue(new() { Stack = "a", Services = ["web"] });
+        st.EnqueueAutoRollback(failed);
+        var back = st.Deployments[^1];
+        Assert.Equal((Status.Superseded, Triggers.AutoRollback, 1), (update.Status, back.Trigger, back.RollbackOf));
+        Assert.Empty(back.Services);
+
+        // Y si falla la de un servicio, solo se vuelve atrás ese.
+        back.Status = Status.Success;
+        failed = st.Enqueue(new() { Stack = "a", Services = ["web"] });
+        failed.Status = Status.Failed;
+        st.EnqueueAutoRollback(failed);
+        Assert.Equal((back.Id, "web"), (st.Deployments[^1].RollbackOf, Assert.Single(st.Deployments[^1].Services)));
+    }
+
     [Fact]
     public async Task DeploymentsHaveADeadline()
     {
