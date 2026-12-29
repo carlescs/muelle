@@ -8,6 +8,7 @@ import { SetupStacksPage } from './setup/setup-stacks-page';
 import { StackPage } from './stack/stack-page';
 import { StacksPage } from './stacks/stacks-page';
 import { TelemetryPage } from './telemetry/telemetry-page';
+import { UpdatesPage } from './updates/updates-page';
 import { UsersPage } from './users/users-page';
 
 // El nombre sale de la dirección y acaba en la ruta de la API: con «..» un enlace preparado
@@ -20,6 +21,7 @@ const validStackName = (_: unknown, segments: UrlSegment[]) => STACK_NAME.test(s
 export const routes: Routes = [
   { path: '', pathMatch: 'full', component: StacksPage },
   { path: 'stack/:name', canMatch: [validStackName], component: StackPage },
+  { path: 'updates', component: UpdatesPage },
   { path: 'repos', component: ReposPage },
   { path: 'users', component: UsersPage },
   { path: 'notifications', component: NotificationsPage },

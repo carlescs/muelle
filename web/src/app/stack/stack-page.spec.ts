@@ -8,6 +8,7 @@ import { StackPage } from './stack-page';
 
 const deployment = (id: number, status: Deployment['status']): Deployment => ({
   id,
+  stack: 'web',
   status,
   trigger: 'manual',
   created: '2026-01-01T00:00:00Z',
@@ -32,13 +33,15 @@ function detail(...deployments: Deployment[]): StackDetail {
       autoDeploy: true,
       pending: false,
       updates: [],
+      updatesChecked: null,
+      unchecked: [],
+      canPropose: true,
       drift: [],
       last,
       current: null,
     },
     deployments,
     updates: null,
-    canPropose: true,
     containers: [],
   };
 }

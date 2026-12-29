@@ -212,6 +212,86 @@
   .row.update {
     grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
   }
+  .pick {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    margin: 0;
+    font-weight: 400;
+  }
+  .pick > input[type='checkbox'] {
+    margin: 0;
+  }
+  .update-head {
+    display: flex;
+    align-items: center;
+    padding: 10px 16px;
+    border-top: 1px solid var(--color-line);
+    background: var(--color-bg);
+  }
+  .update-head:first-child {
+    border-top: 0;
+  }
+  .update-head .pick {
+    flex: 1;
+    font-weight: 650;
+  }
+  .update-head ~ .row.update.pickable {
+    padding-left: 46px;
+  }
+  .row.update .pick:has(input:disabled) {
+    color: var(--color-muted);
+  }
+  /* Queda a la vista al desplazar la lista, por encima de la barra del móvil. */
+  .selection {
+    position: sticky;
+    bottom: calc(var(--tabbar) + 12px);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    margin-top: 16px;
+    padding: 12px 16px;
+    border: 1px solid var(--color-line);
+    border-radius: 10px;
+    background: var(--color-surface);
+    box-shadow: 0 4px 18px rgb(0 0 0 / 0.14);
+  }
+  .selection .grow {
+    flex: 1;
+    min-width: 180px;
+  }
+  .tabs {
+    display: flex;
+    overflow-x: auto;
+    border-bottom: 1px solid var(--color-line);
+  }
+  .tabs button {
+    flex: none;
+    padding: 8px 16px;
+    border: 0;
+    border-bottom: 3px solid transparent;
+    border-radius: 0;
+    background: none;
+    color: var(--color-muted);
+    text-align: left;
+  }
+  .tabs button:focus-visible {
+    outline-offset: -2px;
+  }
+  .tabs button[aria-selected='true'] {
+    border-bottom-color: var(--color-accent);
+    color: var(--color-ink);
+  }
+  /* La lista de debajo no se mueve mientras crece el registro. */
+  .tabs ~ [role='tabpanel'] .log {
+    min-height: 260px;
+  }
+  .tabs .status {
+    display: flex;
+    font-size: 12px;
+  }
   .updates {
     display: flex;
     flex-wrap: wrap;

@@ -5,7 +5,7 @@ import { AgoPipe } from '../shared/ago';
 import { ConfirmDialog } from '../shared/confirm-dialog';
 import { Deployer, joined, scopeOf, versionOf } from '../shared/deployments';
 import { StatusBadge, deploymentStatus } from '../shared/status';
-import { DeploymentLog } from './deployment-log';
+import { DeploymentLog } from '../shared/deployment-log';
 
 const TRIGGERS: Record<Deployment['trigger'], string> = {
   manual: 'Manual',

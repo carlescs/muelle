@@ -22,6 +22,7 @@ export type DeploymentStatus =
 
 export interface Deployment {
   id: number;
+  stack: string;
   status: DeploymentStatus;
   trigger: 'manual' | 'git' | 'ci' | 'rollback' | 'auto-rollback';
   user?: string;
@@ -56,6 +57,12 @@ export interface StackSummary {
   pending: boolean;
   /** Servicios con imágenes nuevas. */
   updates: ServiceUpdate[];
+  /** Cuándo se buscaron, si se ha hecho ya. */
+  updatesChecked: string | null;
+  /** Servicios que no se han podido comprobar del todo. */
+  unchecked: string[];
+  /** Muelle puede abrir pull requests con los tags nuevos. */
+  canPropose: boolean;
   /** Servicios que ya no están como los dejó el último despliegue. */
   drift: ServiceDrift[];
   last: Deployment | null;
@@ -114,8 +121,6 @@ export interface StackDetail {
   /** Del más nuevo al más antiguo. */
   deployments: Deployment[];
   updates: UpdateCheck | null;
-  /** Muelle puede abrir pull requests con los tags nuevos. */
-  canPropose: boolean;
   containers: Container[] | null;
   dockerError?: string;
 }

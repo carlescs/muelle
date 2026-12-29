@@ -35,10 +35,13 @@ public sealed partial class HttpServer
     {
         foreach (var d in st.Deployments.Where(d => d.Stack == x.Name)) d.Deployed = []; // es una copia
         var current = st.LastSuccess(x.Name);
+        var check = updates.Result(x.Name);
         return new()
         {
             Name = x.Name, RepoId = x.RepoId, File = x.File, AutoDeploy = x.AutoDeploy,
-            Updates = updates.Result(x.Name)?.Available ?? [], Drift = drift,
+            Updates = check?.Available ?? [], UpdatesChecked = check?.Checked,
+            Unchecked = check?.Services.FindAll(s => s.Error != "").ConvertAll(s => s.Service) ?? [],
+            CanPropose = UpdateChecker.CanPropose(st.Repo(x.RepoId)), Drift = drift,
             Last = st.Last(x.Name, d => d.Status != Status.Superseded), Current = current,
             Pending = current != null && x.HeadTree != "" && x.HeadTree != current.Tree,
         };
@@ -98,7 +101,7 @@ public sealed partial class HttpServer
         return new StackDetail
         {
             Stack = x, Summary = View(st, x, drift), Deployments = [.. st.Deployments.Where(d => d.Stack == x.Name).Reverse()],
-            Updates = updates.Result(x.Name), CanPropose = UpdateChecker.CanPropose(st.Repo(x.RepoId)), Containers = containers, DockerError = error,
+            Updates = updates.Result(x.Name), Containers = containers, DockerError = error,
         };
     }
 
@@ -207,6 +210,15 @@ public sealed partial class HttpServer
     {
         var x = store.Snapshot().Stack(c.Route("name")) ?? throw UserError.NotFound();
         return new ContainerLogs(await ExplainAsync("", () => docker.LogsAsync(x.Name, c.RequestAborted)));
+    }
+
+    /// <summary>Los despliegues pedidos en ids, separados por comas. Los que ya no existen no vienen.</summary>
+    private Task<object?> DeploymentsAsync(HttpContext c)
+    {
+        var ids = c.Request.Query["ids"].ToString().Split(',').ToHashSet();
+        var found = store.Snapshot().Deployments.FindAll(d => ids.Contains(d.Id.ToString(CultureInfo.InvariantCulture)));
+        foreach (var d in found) d.Deployed = []; // sale de los secretos del stack
+        return Task.FromResult<object?>(found);
     }
 
     /// <summary>El registro de un despliegue a partir de offset, como mucho 2 MB cada vez.</summary>

@@ -154,6 +154,7 @@ public sealed partial class HttpServer(DeployEngine engine, AuthService users, U
         Handle("POST", "/api/stacks/{name}/pull-request", Role.Operator, ProposeUpdateAsync);
         Handle("GET", "/api/stacks/{name}/notes", Role.Viewer, ReleaseNotesAsync);
         Handle("GET", "/api/stacks/{name}/logs", Role.Operator, ContainerLogsAsync);
+        Handle("GET", "/api/deployments", Role.Viewer, DeploymentsAsync);
         Handle("GET", "/api/deployments/{id}/log", Role.Operator, DeploymentLogAsync);
         return app;
 

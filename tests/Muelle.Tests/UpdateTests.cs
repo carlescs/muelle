@@ -78,7 +78,11 @@ public class UpdateTests : Test
         Assert.False(services[0].Available);
         Assert.NotEqual("", services[0].Error);
         // La lista de stacks trae solo los servicios con algo nuevo.
-        var listed = JsonElement.Parse(await s.ExpectAsync(200, admin, "GET", "/api/state")).GetProperty("stacks")[0].GetProperty("updates");
+        var stack = JsonElement.Parse(await s.ExpectAsync(200, admin, "GET", "/api/state")).GetProperty("stacks")[0];
+        Assert.Equal(updates.Result("a")!.Checked, stack.GetProperty("updatesChecked").GetDateTime());
+        Assert.Equal(["gone"], stack.GetProperty("unchecked").EnumerateArray().Select(x => x.GetString()));
+        Assert.False(stack.GetProperty("canPropose").GetBoolean());
+        var listed = stack.GetProperty("updates");
         Assert.Equal(1, listed.GetArrayLength());
         Assert.Equal(("web", "v1.1"), (listed[0].GetProperty("service").GetString(), listed[0].GetProperty("newerTag").GetString()));
 

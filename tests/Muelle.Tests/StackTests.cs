@@ -93,7 +93,10 @@ public class StackTests : Test
         });
         var detail = await s.ExpectAsync(200, admin, "GET", "/api/stacks/a");
         Assert.Contains("""{"service":"app","what":"usa otra imagen"}""", detail);
-        foreach (var body in new[] { detail, await s.ExpectAsync(200, admin, "GET", "/api/state") })
+        foreach (var body in new[]
+        {
+            detail, await s.ExpectAsync(200, admin, "GET", "/api/state"), await s.ExpectAsync(200, admin, "GET", "/api/deployments?ids=1"),
+        })
         {
             Assert.DoesNotContain("deployed", body);
             Assert.DoesNotContain("resumen", body);
@@ -129,6 +132,18 @@ public class StackTests : Test
         Assert.Contains("no hay docker", d.GetProperty("dockerError").GetString());
         Assert.Equal(2, d.GetProperty("deployments").GetArrayLength());
         await s.ExpectAsync(404, admin, "GET", "/api/stacks/nada");
+    }
+
+    [Fact]
+    public async Task DeploymentsById()
+    {
+        var (f, s, admin) = await SiteAsync("a", "b");
+        foreach (var name in (string[])["a", "b", "a"]) await f.Engine.EnqueueAsync(new() { Stack = name });
+        async Task<string> GetAsync(string ids) => string.Join(' ', JsonElement.Parse(await s.ExpectAsync(200, admin, "GET", "/api/deployments?ids=" + ids))
+            .EnumerateArray().Select(d => $"{d.GetProperty("id")}:{d.GetProperty("stack")}:{d.GetProperty("status")}"));
+        Assert.Equal("1:a:superseded 3:a:queued", await GetAsync("3,1,99,nada"));
+        Assert.Equal("", await GetAsync(""));
+        await s.ExpectAsync(401, null, "GET", "/api/deployments?ids=1");
     }
 
     [Fact]

@@ -187,7 +187,7 @@ sudo docker exec -it -e HOME=/volume1/docker/muelle/data/home muelle docker logi
 
 ## Actualizaciones de imágenes
 
-Cada 6 horas, y cuando un stack cambia de imágenes, Muelle pregunta a los registros si hay algo nuevo. No descarga ni despliega nada: lo enseña en la lista de stacks, con el servicio y la versión nueva, y en la página de cada stack, donde también se puede comprobar al momento. Distingue dos casos:
+Cada 6 horas, y cuando un stack cambia de imágenes, Muelle pregunta a los registros si hay algo nuevo. No descarga ni despliega nada: lo enseña en la lista de stacks, con el servicio y la versión nueva, en la página de cada stack y, juntas, en [**Actualizaciones**](#actualizar-varios-stacks). En las dos últimas también se puede comprobar al momento. Distingue dos casos:
 
 - **El mismo tag apunta a otra imagen** (`:latest`, `:18-alpine`): se instala con un botón, servicio a servicio (**Actualizar**) o en el stack entero (**Actualizar todo**, que es un despliegue normal).
 - **Hay un tag con una versión más alta** (`v3.1.2` → `v3.2.0`): hay que cambiarlo en Git, a mano o con [**Crear PR**](#crear-el-pull-request). Solo se comparan tags con la misma forma, así que `18-alpine` avisa de `19-alpine`, pero no de `19` ni de `19.1-alpine`.
@@ -195,6 +195,14 @@ Cada 6 horas, y cuando un stack cambia de imágenes, Muelle pregunta a los regis
 Al actualizar un servicio, los demás siguen como están y se usa el compose del último despliegue correcto, no los cambios de Git pendientes. Si otro servicio usa su red, su IPC o sus procesos (`network_mode: service:vpn`), o depende de él con `restart: true`, se recrea o reinicia con él. Varias actualizaciones seguidas del mismo stack se juntan en una. Queda en el historial como cualquier despliegue, con su vuelta atrás. Si el último despliegue del stack entero falló, primero hay que repetirlo.
 
 No se comprueban las imágenes construidas en el NAS ni las que quedan fijadas por su digest tras una vuelta atrás.
+
+### Actualizar varios stacks
+
+**Actualizaciones** reúne las imágenes nuevas de todos los stacks. **Buscar actualizaciones** los comprueba uno a uno. Marca las imágenes que quieras, el stack entero o todas, y pulsa **Actualizar**: cada stack se actualiza en un solo despliegue, de uno en uno, y tiene su pestaña con el estado y el registro. Las pestañas siguen ahí al cambiar de página, pero no al recargarla; los registros quedan en la página de cada stack.
+
+Las imágenes que necesitan un cambio en Git, porque hay un tag más nuevo o el compose fija el digest, salen en la lista pero no se pueden marcar.
+
+### Novedades
 
 **Novedades** enseña las notas de las versiones que hay entre la tuya y la nueva. Salen de las *releases* de GitHub del repositorio que indica la imagen (`org.opencontainers.image.source`). Si no lo indica, como las oficiales de Docker Hub, o indica otro, ponlo en el servicio:
 

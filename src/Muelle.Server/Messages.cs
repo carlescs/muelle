@@ -155,6 +155,12 @@ internal sealed record StackView
     public bool Pending { get; init; }
     /// <summary>Servicios con imágenes nuevas.</summary>
     public List<ServiceUpdate> Updates { get; init; } = [];
+    /// <summary>Cuándo se buscaron. Es null si aún no se ha hecho.</summary>
+    public DateTime? UpdatesChecked { get; init; }
+    /// <summary>Servicios que no se han podido comprobar del todo.</summary>
+    public List<string> Unchecked { get; init; } = [];
+    /// <summary>Muelle puede abrir pull requests con los tags nuevos.</summary>
+    public bool CanPropose { get; init; }
     /// <summary>Servicios que ya no están como los dejó el último despliegue.</summary>
     public List<ServiceDrift> Drift { get; init; } = [];
     public Deployment? Last { get; init; }
@@ -171,8 +177,6 @@ internal sealed record StackDetail
     /// <summary>Del más nuevo al más antiguo.</summary>
     public required List<Deployment> Deployments { get; init; }
     public CheckResult? Updates { get; init; }
-    /// <summary>Muelle puede abrir pull requests con los tags nuevos.</summary>
-    public bool CanPropose { get; init; }
     public List<Container>? Containers { get; init; }
     public string? DockerError { get; init; }
 }
@@ -207,6 +211,7 @@ internal sealed record StackDetail
 [JsonSerializable(typeof(DeploymentLog))]
 [JsonSerializable(typeof(StateView))]
 [JsonSerializable(typeof(StackDetail))]
+[JsonSerializable(typeof(List<Deployment>))]
 [JsonSerializable(typeof(User))]
 [JsonSerializable(typeof(List<User>))]
 [JsonSerializable(typeof(List<Passkey>))]
