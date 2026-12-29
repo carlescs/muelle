@@ -36,14 +36,15 @@ describe('Login', () => {
 
   it('señala los campos vacíos sin preguntar al servidor', async () => {
     await submit();
-    expect(page.querySelectorAll('.field-error').length).toBe(2);
+    expect(page.querySelectorAll('.field-error')).toHaveLength(2);
     expect(page.querySelector('input')!.getAttribute('aria-invalid')).toBe('true');
     http.expectNone('/api/login');
   });
 
   it('se puede reintentar sin cambiar nada después de un error', async () => {
+    const password = crypto.randomUUID();
     type('[autocomplete=username]', 'admin');
-    type('[type=password]', 'secreta');
+    type('[type=password]', password);
     await submit();
     http.expectOne('/api/login').flush({ error: 'Espera' }, { status: 429, statusText: '' });
     await vi.waitFor(() =>
@@ -52,7 +53,7 @@ describe('Login', () => {
 
     await submit();
     const request = http.expectOne('/api/login');
-    expect(request.request.body).toEqual({ username: 'admin', password: 'secreta' });
+    expect(request.request.body).toEqual({ username: 'admin', password });
     request.flush({ ok: true });
     const me = { id: 1, username: 'admin', role: 'admin', disabled: false };
     await vi.waitFor(() => http.expectOne('/api/me').flush(me));
