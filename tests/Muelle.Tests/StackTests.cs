@@ -61,6 +61,9 @@ public class StackTests : Test
         var (f, s, admin) = await SiteAsync("a");
         await s.ExpectAsync(400, admin, "POST", deploy, "{");
         await s.ExpectAsync(400, admin, "POST", deploy, """{"tag":"a b"}""");
+        await s.ExpectAsync(400, admin, "POST", deploy, """{"services":["--force-recreate"]}""");
+        await s.ExpectAsync(400, admin, "POST", deploy, """{"services":[null]}""");
+        await s.ExpectAsync(400, admin, "POST", deploy, """{"services":["web"]}"""); // aún no se ha desplegado entero
         await s.ExpectAsync(404, admin, "POST", "/api/stacks/nada/deploy", "{}");
         await s.ExpectAsync(200, admin, "POST", deploy, """{"tag":"v1"}""");
         await s.ExpectAsync(400, admin, "POST", deploy, """{"rollbackOf":1}"""); // no ha terminado bien

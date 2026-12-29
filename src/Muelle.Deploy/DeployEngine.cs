@@ -46,7 +46,11 @@ public sealed partial class DeployEngine(StateStore store, GitClient git, Docker
                     throw UserError.Invalid("Solo se puede volver a un despliegue correcto de este stack");
                 (d.Trigger, d.Tag) = ("rollback", target.Tag);
             }
-            id = st.Enqueue(d).Id;
+            if (d.Services.Count > 0 && (d.RollbackOf != 0 || d.Tag != ""))
+                throw UserError.Invalid("Los servicios sueltos no admiten tag ni vuelta atrás");
+            var queued = st.Enqueue(d);
+            if (queued.Services.Count > 0) st.UpdateBase(d.Stack);
+            id = queued.Id;
         });
         wake.Set();
         return id;
@@ -202,6 +206,12 @@ public sealed partial class DeployEngine(StateStore store, GitClient git, Docker
             target = st.Deployment(d.RollbackOf) ?? throw new Failure($"el despliegue #{d.RollbackOf} ya no está en el historial");
             d.Commit = target.Commit;
         }
+        else if (d.Services.Count > 0)
+        {
+            // Lo demás sigue como está, así que se parte de lo desplegado y no de lo último de Git.
+            var current = st.UpdateBase(s.Name);
+            (d.Commit, d.Tag) = (current.Commit, current.Tag);
+        }
         else if (d.Tag == "")
         {
             d.Tag = st.LastSuccess(s.Name)?.Tag ?? "";
@@ -213,31 +223,34 @@ public sealed partial class DeployEngine(StateStore store, GitClient git, Docker
         d.Message = await git.SubjectAsync(repo, commit, ct);
         d.Tree = await git.TreeAsync(repo, commit, s.File, ct);
         log.WriteLine($"Commit {GitClient.Short(commit)}  {d.Message}");
-        if (target == null) await SeenAsync(s.Name, d.Tree);
+        if (target == null && d.Services.Count == 0) await SeenAsync(s.Name, d.Tree);
 
         var dir = Path.Combine(store.Dir, "stacks", s.Name);
         await git.CheckoutAsync(repo, commit, dir, s, ct);
         var c = new Compose(docker, s.Name, Path.Combine(dir, s.File), log) { Env = ComposeEnv(s, d.Tag) };
         if (d.Tag != "") log.WriteLine($"{s.TagVar}={d.Tag}");
         await c.RunAsync(ct, "config", "--quiet");
-        if (target == null) await c.PullAsync(ct);
+        if (target == null) await c.PullAsync(ct, [.. d.Services]);
         else foreach (var (service, image) in target.Images) log.WriteLine($"{service} -> {image}");
 
         (c, var cfg) = await OverrideAsync(c, s, repo, commit, dir, target?.Images ?? [], ct);
+        string[] only = d.Services.Count == 0 ? [] : [.. cfg.WithDependents(d.Services)];
+        if (only.Length > 0) log.WriteLine("Solo se actualizan: " + string.Join(", ", only));
         var build = target == null;
-        if (cfg.Rolling().Count > 0)
+        if (cfg.Rolling().Exists(x => only.Length == 0 || only.Contains(x)))
         {
             if (build)
             {
                 // Hay que construir antes, para saber qué servicios cambian.
-                if (cfg.Builds) await c.RunAsync(ct, "build");
+                if (cfg.Builds) await c.RunAsync(ct, ["build", .. only]);
                 build = false;
             }
-            await RollAsync(c, cfg, ct);
+            await RollAsync(c, cfg, only, ct);
         }
-        await c.RunAsync(ct, "up", "-d", "--remove-orphans", build ? "--build" : "--no-build");
+        await c.RunAsync(ct, ["up", "-d", only.Length == 0 ? "--remove-orphans" : "--no-deps", build ? "--build" : "--no-build", .. only]);
         log.WriteLine("\nComprobando contenedores...");
-        using (Tracing.Start("wait healthy")) await docker.WaitHealthyAsync(s.Name, HealthTimeout, Stable, ct);
+        using (Tracing.Start("wait healthy"))
+            await docker.WaitHealthyAsync(s.Name, HealthTimeout, Stable, ct, x => only.Length == 0 || only.Contains(x.Service));
         d.Images = await docker.PinnedAsync(s.Name, cfg, d.Id, ct);
         HashSet<string> used = [.. d.Images.Values, .. store.Snapshot().Deployments.SelectMany(x => x.Images.Values)];
         await docker.CleanLocalAsync(s.Name, used, ct);

@@ -267,9 +267,10 @@ async function paintStacks(v, w) {
       h('div', {}, statusOf(s.last)),
       h('div', { cls: 'info' }, s.last ? [
         h('div', { cls: 'clip', title: s.last.error || s.last.message }, s.last.error || s.last.message || '…'),
-        h('small', {}, [ago(s.last.finished ?? s.last.created), version(s.last), s.pending && 'cambios sin desplegar'].filter(Boolean).join(' · ')),
+        h('small', {}, [ago(s.last.finished ?? s.last.created), s.last.services && 'solo ' + s.last.services.join(', '), version(s.last), s.pending && 'cambios sin desplegar'].filter(Boolean).join(' · ')),
       ] : h('small', {}, s.file), stackUpdates(s)),
-      h('div', { cls: 'actions' }, can('operator') && h('button', { cls: s.pending ? 'primary' : '', disabled: active(s.last), onclick: act(() => deploy(s.name)) }, 'Desplegar')),
+      h('div', { cls: 'actions' }, can('operator') && h('button', { cls: s.pending ? 'primary' : '', disabled: active(s.last), onclick: act(() => deploy(s.name)) },
+        !s.pending && s.updates.some(installable) ? 'Actualizar' : 'Desplegar')),
     ))) : h('div', { cls: 'list empty' }, h('h2', {}, 'Todavía no hay stacks'),
       h('p', { cls: 'muted' }, can('admin') ? 'Añade un repositorio Git con ficheros compose y elige cuáles quieres gestionar desde aquí.' : 'Un administrador tiene que añadirlos.'),
       can('admin') && h('a', { cls: 'button', href: '#/repos' }, 'Añadir un repositorio')));
@@ -339,6 +340,10 @@ async function liveView(v, name, el, data) {
       if (!notes.open.delete(s.service)) notes.open.set(s.service, notesPanel(await call('GET', `${stackPath(name)}/notes?service=${encodeURIComponent(s.service)}`)));
       paint();
     },
+    update: async service => {
+      await call('POST', `${stackPath(name)}/deploy`, { services: [service] });
+      toast(`Actualización de ${service} en cola`); await w.run(new Set(['*'])); // sin recargar la página: puede haber cambios sin guardar
+    },
     check: async () => {
       const r = await call('POST', `${stackPath(name)}/updates`), n = r.services.filter(hasUpdate).length;
       data.updates = r; notes.open.clear(); paint();
@@ -393,6 +398,7 @@ function growLog(el, text) {
 }
 
 const hasUpdate = s => s.rebuilt || s.newerTag;
+const installable = s => s.rebuilt && !s.pinned; // basta con desplegar; lo demás se cambia en Git
 
 function updateText(s) {
   const out = [];
@@ -404,10 +410,13 @@ function updateText(s) {
   return out;
 }
 
-function updatesSection(u, notes) {
+function updatesSection(name, data, notes) {
+  const u = data.updates, waiting = data.deployments.filter(active);
+  const busy = s => waiting.some(d => !d.services || d.services.includes(s.service));
   const shown = (u?.services ?? []).filter(s => hasUpdate(s) || s.error);
   return [
     h('div', { cls: 'head section' }, h('h2', { cls: 'grow' }, 'Actualizaciones'),
+      can('operator') && shown.some(installable) && h('button', { disabled: waiting.some(d => !d.services), title: 'Despliega el stack entero, también lo que haya cambiado en Git', onclick: act(() => deploy(name)) }, 'Actualizar todo'),
       can('operator') && h('button', { onclick: act(notes.check) }, 'Buscar actualizaciones')),
     shown.length > 0 && h('div', { cls: 'list' }, shown.map(s => h('div', { cls: 'row update' },
       h('div', {}, h('strong', {}, s.service), h('small', { cls: 'mono' }, s.image)),
@@ -415,7 +424,8 @@ function updatesSection(u, notes) {
         s.version && h('small', {}, 'En marcha: ' + s.version),
         s.error && h('small', {}, 'No se ha podido comprobar del todo: ' + s.error)),
       h('div', { cls: 'actions' },
-        hasUpdate(s) && h('button', { cls: 'quiet', 'aria-expanded': String(notes.open.has(s.service)), onclick: act(() => notes.toggle(s)) }, 'Novedades')),
+        hasUpdate(s) && h('button', { cls: 'quiet', 'aria-expanded': String(notes.open.has(s.service)), onclick: act(() => notes.toggle(s)) }, 'Novedades'),
+        can('operator') && installable(s) && h('button', { disabled: busy(s), 'aria-label': `Actualizar ${s.service}`, onclick: act(() => notes.update(s.service)) }, busy(s) ? 'Actualizando…' : 'Actualizar')),
       notes.open.get(s.service)))),
     h('p', { cls: 'help' }, u ? `${shown.length ? 'Comprobado' : 'Sin imágenes nuevas. Comprobado'} ${ago(u.checked)}.` : 'Aún no se ha comprobado.'),
   ].filter(Boolean);
@@ -446,12 +456,12 @@ function paintLive(name, el, data, logs, toggle, notes) {
     data.containers?.length ? h('div', { cls: 'list' }, data.containers.map(c => h('div', { cls: 'row cont' },
       h('strong', {}, c.name), containerStatus(c), h('span', { cls: 'mono muted info' }, c.image))))
       : h('p', { cls: 'muted' }, 'No hay contenedores de este proyecto en el NAS.'),
-    ...updatesSection(data.updates, notes),
+    ...updatesSection(name, data, notes),
     h('h2', {}, 'Despliegues'),
     data.deployments.length ? h('div', { cls: 'list' }, data.deployments.map(d => h('div', { cls: 'row deploy' },
       h('span', { cls: 'muted' }, '#' + d.id), statusOf(d),
       h('div', { cls: 'info' }, h('div', { cls: 'clip', title: d.message }, d.message || '…'),
-        h('small', {}, [TRIGGER[d.trigger] + (d.rollbackOf ? ` a #${d.rollbackOf}` : '') + (d.user ? ` por ${d.user}` : ''), version(d)].filter(Boolean).join(' · ')),
+        h('small', {}, [TRIGGER[d.trigger] + (d.rollbackOf ? ` a #${d.rollbackOf}` : '') + (d.user ? ` por ${d.user}` : ''), d.services && 'solo ' + d.services.join(', '), version(d)].filter(Boolean).join(' · ')),
         d.error && h('small', {}, d.error)),
       h('small', {}, ago(d.finished ?? d.created)),
       h('div', { cls: 'actions' },

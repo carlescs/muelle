@@ -77,6 +77,8 @@ internal sealed class DeployInput
 {
     public string Tag { get; set => field = value ?? ""; } = "";
     public int RollbackOf { get; set; }
+    /// <summary>Los servicios que se actualizan. Vacío: el stack entero.</summary>
+    public List<string> Services { get; set => field = value ?? []; } = [];
 }
 
 internal sealed class TelemetryInput

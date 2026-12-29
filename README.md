@@ -145,8 +145,10 @@ sudo docker exec -it -e HOME=/volume1/docker/muelle/data/home muelle docker logi
 
 Cada 6 horas, y cuando un stack cambia de imágenes, Muelle pregunta a los registros si hay algo nuevo. No descarga ni despliega nada: lo enseña en la lista de stacks, con el servicio y la versión nueva, y en la página de cada stack, donde también se puede comprobar al momento. Distingue dos casos:
 
-- **El mismo tag apunta a otra imagen** (`:latest`, `:18-alpine`): se instala al desplegar.
+- **El mismo tag apunta a otra imagen** (`:latest`, `:18-alpine`): se instala con un botón, servicio a servicio (**Actualizar**) o en el stack entero (**Actualizar todo**, que es un despliegue normal).
 - **Hay un tag con una versión más alta** (`v3.1.2` → `v3.2.0`): cambia el tag en Git. Solo se comparan tags con la misma forma, así que `18-alpine` avisa de `19-alpine`, pero no de `19` ni de `19.1-alpine`.
+
+Al actualizar un servicio, los demás siguen como están y se usa el compose del último despliegue correcto, no los cambios de Git pendientes. Si otro servicio usa su red, su IPC o sus procesos (`network_mode: service:vpn`), o depende de él con `restart: true`, se recrea o reinicia con él. Varias actualizaciones seguidas del mismo stack se juntan en una. Queda en el historial como cualquier despliegue, con su vuelta atrás. Si el último despliegue del stack entero falló, primero hay que repetirlo.
 
 No se comprueban las imágenes construidas en el NAS ni las que quedan fijadas por su digest tras una vuelta atrás.
 

@@ -10,18 +10,19 @@ public sealed partial class DeployEngine
 {
     /// <summary>
     /// Sustituye sin corte los servicios que lo piden y han cambiado. Después hay que ejecutar el `up`
-    /// normal, que da por buenos los contenedores nuevos y actualiza el resto.
+    /// normal, que da por buenos los contenedores nuevos y actualiza el resto. Si only no está vacío, no
+    /// toca más servicios que esos.
     /// </summary>
-    private async Task RollAsync(Compose c, ComposeConfig cfg, CancellationToken ct)
+    private async Task RollAsync(Compose c, ComposeConfig cfg, string[] only, CancellationToken ct)
     {
-        var pending = await PendingRollsAsync(c, cfg, ct);
+        var pending = await PendingRollsAsync(c, cfg, only, ct);
         foreach (var name in pending)
         {
             // Las dependencias que han cambiado se recrean antes, pero sin arrancarlas: lo hace el `up`
             // de RollServiceAsync, que respeta el orden y las condiciones de depends_on.
-            var deps = cfg.Dependencies(name).Except(pending).ToArray();
+            var deps = cfg.Dependencies(name).Except(pending).Where(x => only.Length == 0 || only.Contains(x)).ToArray();
             if (deps.Length > 0) await c.RunAsync(ct, ["up", "--no-start", "--no-build", "--no-deps", .. deps]);
-            await RollServiceAsync(c, name, cfg.Replicas(name), ct);
+            await RollServiceAsync(c, name, cfg.Replicas(name), only.Length == 0, ct);
         }
     }
 
@@ -29,9 +30,9 @@ public sealed partial class DeployEngine
     /// Devuelve, con las dependencias primero, los servicios en marcha que Compose recrearía. Se le
     /// pregunta a él para no repetir sus reglas.
     /// </summary>
-    internal async Task<List<string>> PendingRollsAsync(Compose c, ComposeConfig cfg, CancellationToken ct)
+    internal async Task<List<string>> PendingRollsAsync(Compose c, ComposeConfig cfg, string[] only, CancellationToken ct)
     {
-        var rolling = cfg.Rolling();
+        var rolling = cfg.Rolling().FindAll(x => only.Length == 0 || only.Contains(x));
         if (rolling.Count == 0) return [];
         var containers = await docker.ContainersAsync(c.Project, ct);
         using var simulation = new MemoryStream();
@@ -39,7 +40,8 @@ public sealed partial class DeployEngine
         {
             // Con --no-start basta para saber qué se recrearía. Sin él, Compose 2 se queda esperando a
             // dependencias de un solo uso que solo ha creado de mentira.
-            await (c with { Log = new Output(simulation) }).RunAsync(ct, "--dry-run", "up", "--no-start", "--no-build");
+            await (c with { Log = new Output(simulation) }).RunAsync(ct,
+                ["--dry-run", "up", "--no-start", "--no-build", .. only.Length == 0 ? (string[])[] : ["--no-deps", .. only]]);
         }
         catch (Failure)
         {
@@ -63,7 +65,7 @@ public sealed partial class DeployEngine
     /// Arranca los contenedores nuevos junto a los antiguos y solo retira estos cuando los nuevos
     /// superan su healthcheck. Si no lo consiguen, retira los nuevos.
     /// </summary>
-    private async Task RollServiceAsync(Compose c, string name, int replicas, CancellationToken ct)
+    private async Task RollServiceAsync(Compose c, string name, int replicas, bool deps, CancellationToken ct)
     {
         c.Log.WriteLine($"\nSustituyendo {name} sin corte");
         var old = (await docker.ContainersAsync(c.Project, ct)).FindAll(x => x.Service == name);
@@ -71,8 +73,8 @@ public sealed partial class DeployEngine
         bool IsNew(Container x) => x.Service == name && !ids.Contains(x.Id);
         try
         {
-            await c.RunAsync(ct, "up", "-d", "--no-build", "--no-recreate",
-                "--scale", name + "=" + (old.Count + replicas).ToString(CultureInfo.InvariantCulture), name);
+            await c.RunAsync(ct, ["up", "-d", "--no-build", "--no-recreate", .. deps ? (string[])[] : ["--no-deps"],
+                "--scale", name + "=" + (old.Count + replicas).ToString(CultureInfo.InvariantCulture), name]);
             c.Log.WriteLine($"Esperando a que responda la versión nueva de {name}...");
             await docker.WaitServingAsync(c.Project, IsNew, HealthTimeout, Stable, ct);
         }
