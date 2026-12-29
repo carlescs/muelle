@@ -3,6 +3,7 @@ using Muelle.Command;
 using Muelle.Common;
 using Muelle.Events;
 using Muelle.Model;
+using Muelle.Store;
 
 namespace Muelle.Tests;
 
@@ -34,6 +35,35 @@ public class DeployTests : Test
         await f.Engine.EnqueueAsync(new() { Stack = "a", Trigger = "ci", Tag = "v2" });
         await f.Engine.EnqueueAsync(new() { Stack = "a", Trigger = "git" });
         Assert.Equal(["a:git:v2"], f.Queued());
+    }
+
+    /// <summary>En cola, las actualizaciones de servicios sueltos se juntan y no pierden lo que ya había.</summary>
+    [Fact]
+    public async Task QueuedServicesAreMerged()
+    {
+        var f = await FixtureAsync("a");
+        Deployment Only(params string[] services) => new() { Stack = "a", Trigger = "manual", Services = [.. services] };
+        List<string> Services() => f.Store.Snapshot().Last("a", d => d.Status == Status.Queued)!.Services;
+        async Task RejectedAsync(string want, Deployment d) =>
+            Assert.Contains(want, (await Assert.ThrowsAsync<UserError>(() => f.Engine.EnqueueAsync(d))).Message);
+
+        await RejectedAsync("stack entero", Only("web")); // nunca se ha desplegado
+        await f.Store.UpdateAsync(st => st.Enqueue(new() { Stack = "a" }).Status = Status.Success);
+        await f.Engine.EnqueueAsync(Only("web"));
+        await f.Engine.EnqueueAsync(Only("db", "web"));
+        Assert.Equal(["web", "db"], Services());
+        Assert.Equal(["web", "db"], (await StateStore.OpenAsync(f.Store.Dir, f.Db, Ct)).Snapshot().Deployments[^1].Services);
+
+        await f.Engine.EnqueueAsync(new() { Stack = "a", Trigger = "ci", Tag = "v2" });
+        await f.Engine.EnqueueAsync(Only("web"));
+        Assert.Empty(Services()); // sigue siendo el stack entero, con su tag
+        Assert.Equal(["a:manual:v2"], f.Queued());
+
+        await f.Engine.EnqueueAsync(new() { Stack = "a", RollbackOf = 1 });
+        await RejectedAsync("vuelta atrás en cola", Only("web"));
+        await RejectedAsync("no admiten", new() { Stack = "a", Services = ["web"], Tag = "v1" });
+        await f.Store.UpdateAsync(st => st.Deployments[^1].Status = Status.Failed);
+        await RejectedAsync("no terminó bien", Only("web"));
     }
 
     /// <summary>Un docker que despliega bien el servicio app, salvo en el paso que case con fail.</summary>

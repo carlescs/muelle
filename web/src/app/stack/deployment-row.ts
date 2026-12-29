@@ -3,7 +3,7 @@ import { Deployment } from '../core/models';
 import { Session } from '../core/session';
 import { AgoPipe } from '../shared/ago';
 import { ConfirmDialog } from '../shared/confirm-dialog';
-import { Deployer, joined, versionOf } from '../shared/deployments';
+import { Deployer, joined, scopeOf, versionOf } from '../shared/deployments';
 import { StatusBadge, deploymentStatus } from '../shared/status';
 import { DeploymentLog } from './deployment-log';
 
@@ -80,7 +80,7 @@ export class DeploymentRow {
     const d = this.deployment();
     const target = d.rollbackOf ? ` a #${d.rollbackOf}` : '';
     const author = d.user ? ` por ${d.user}` : '';
-    return joined(TRIGGERS[d.trigger] + target + author, versionOf(d));
+    return joined(TRIGGERS[d.trigger] + target + author, scopeOf(d), versionOf(d));
   });
 
   protected readonly rollBack = () =>

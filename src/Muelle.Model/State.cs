@@ -38,14 +38,32 @@ public sealed class State
     public Deployment? LastSuccess(string stack) => Last(stack, d => d.Status == Status.Success);
 
     /// <summary>
+    /// El despliegue sobre el que se actualizan servicios sueltos: el último correcto. Si después falló
+    /// uno del stack entero no vale, porque puede haber contenedores de los dos.
+    /// </summary>
+    public Deployment UpdateBase(string stack)
+    {
+        var good = LastSuccess(stack) ?? throw UserError.Invalid("Despliega antes el stack entero: Muelle aún no lo ha hecho nunca");
+        var whole = Last(stack, d => d.Services.Count == 0 && d.Status is (Status.Success or Status.Failed or Status.Interrupted));
+        return whole is null or { Status: Status.Success } ? good
+            : throw UserError.Invalid($"El despliegue #{whole.Id} no terminó bien: despliega el stack entero antes de actualizar servicios sueltos");
+    }
+
+    /// <summary>
     /// Añade un despliegue. Solo puede haber uno en cola por stack: el nuevo sustituye al anterior y
-    /// hereda su tag, para no perder una versión enviada por CI.
+    /// hereda su tag, para no perder una versión enviada por CI. Si solo actualiza algunos servicios,
+    /// hace también lo que iba a hacer el anterior.
     /// </summary>
     public Deployment Enqueue(Deployment request)
     {
         var d = request.Clone();
         if (Last(d.Stack, x => x.Status == Status.Queued) is { } queued)
         {
+            if (d.Services.Count > 0)
+            {
+                if (queued.RollbackOf != 0) throw UserError.Invalid("Hay una vuelta atrás en cola: espera a que termine");
+                d.Services = queued.Services.Count == 0 ? [] : [.. queued.Services.Union(d.Services)];
+            }
             (queued.Status, queued.Finished) = (Status.Superseded, DateTime.UtcNow);
             if (d.Tag == "" && d.RollbackOf == 0) d.Tag = queued.Tag;
         }

@@ -39,9 +39,9 @@ public sealed class CheckResult
     /// <summary>No se pudo hablar con algún registro.</summary>
     internal bool Offline { get; init; }
 
-    /// <summary>El número de servicios con algo nuevo.</summary>
+    /// <summary>Los servicios con algo nuevo.</summary>
     [JsonIgnore]
-    public int Count => Services.Count(s => s.Available);
+    public List<ServiceUpdate> Available => Services.FindAll(s => s.Available);
 }
 
 /// <summary>Una versión publicada en GitHub. Body es Markdown ajeno.</summary>

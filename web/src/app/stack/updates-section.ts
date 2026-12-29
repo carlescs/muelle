@@ -1,28 +1,13 @@
 import { Component, computed, inject, input, linkedSignal, output } from '@angular/core';
 import { Api } from '../core/api';
-import { ReleaseNotes, ServiceUpdate, UpdateCheck } from '../core/models';
+import { Deployment, ReleaseNotes, ServiceUpdate, UpdateCheck } from '../core/models';
 import { Session } from '../core/session';
 import { Toaster } from '../core/toaster';
 import { Action } from '../shared/action';
 import { AgoPipe } from '../shared/ago';
-import { updateCount } from '../shared/deployments';
+import { Deployer, isActive } from '../shared/deployments';
+import { hasUpdate, installable, updateCount, updateText } from '../shared/updates';
 import { ReleaseNotesPanel } from './release-notes-panel';
-
-const hasUpdate = (s: ServiceUpdate): boolean => s.rebuilt || !!s.newerTag;
-
-export function updateText(s: ServiceUpdate): string[] {
-  const out: string[] = [];
-  if (s.rebuilt) {
-    const to = s.latest && s.latest !== s.version ? ` (${s.latest})` : '';
-    const how = s.pinned
-      ? 'Cambia el digest en el compose para usarla.'
-      : 'Se instala al desplegar.';
-    out.push(`Hay una imagen más reciente${to}. ${how}`);
-  }
-  if (s.newerTag)
-    out.push(`Hay una versión más nueva: ${s.newerTag}. Cambia el tag en el compose para usarla.`);
-  return out;
-}
 
 /** Las imágenes nuevas de un stack y sus notas de versión. */
 @Component({
@@ -33,6 +18,15 @@ export function updateText(s: ServiceUpdate): string[] {
     <div class="head section">
       <h2 class="grow">Actualizaciones</h2>
       @if (session.can('operator')) {
+        @if (services().some(installable)) {
+          <button
+            title="Despliega el stack entero, también lo que haya cambiado en Git"
+            [disabled]="deployingAll()"
+            [appAction]="updateAll"
+          >
+            Actualizar todo
+          </button>
+        }
         <button [appAction]="check">Buscar actualizaciones</button>
       }
     </div>
@@ -65,6 +59,15 @@ export function updateText(s: ServiceUpdate): string[] {
                   Novedades
                 </button>
               }
+              @if (session.can('operator') && installable(s)) {
+                <button
+                  [attr.aria-label]="'Actualizar ' + s.service"
+                  [disabled]="updating(s)"
+                  [appAction]="() => update(s.service)"
+                >
+                  {{ updating(s) ? 'Actualizando…' : 'Actualizar' }}
+                </button>
+              }
             </div>
             @if (notes().get(s.service); as notes) {
               <app-release-notes-panel [notes]="notes" />
@@ -86,13 +89,19 @@ export function updateText(s: ServiceUpdate): string[] {
 export class UpdatesSection {
   readonly stack = input.required<string>();
   readonly updates = input.required<UpdateCheck | null>();
+  readonly deployments = input.required<Deployment[]>();
   readonly checked = output<UpdateCheck>();
 
   private readonly api = inject(Api);
+  private readonly deployer = inject(Deployer);
   private readonly toaster = inject(Toaster);
   protected readonly session = inject(Session);
   protected readonly hasUpdate = hasUpdate;
+  protected readonly installable = installable;
   protected readonly updateText = updateText;
+
+  private readonly active = computed(() => this.deployments().filter(isActive));
+  protected readonly deployingAll = computed(() => this.active().some((d) => !d.services));
 
   protected readonly services = computed(
     () => this.updates()?.services.filter((s) => hasUpdate(s) || s.error) ?? [],
@@ -102,6 +111,18 @@ export class UpdatesSection {
     source: this.stack,
     computation: () => new Map(),
   });
+
+  /** Ya está en cola o en marcha. */
+  protected updating(s: ServiceUpdate): boolean {
+    return this.active().some((d) => !d.services || d.services.includes(s.service));
+  }
+
+  protected async update(service: string): Promise<void> {
+    await this.deployer.updateService(this.stack(), service);
+    this.toaster.show(`Actualización de ${service} en cola`);
+  }
+
+  protected readonly updateAll = () => this.deployer.deploy(this.stack());
 
   protected async toggleNotes(service: string): Promise<void> {
     const open = new Map(this.notes());

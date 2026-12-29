@@ -4,8 +4,9 @@ import { StackSummary } from '../core/models';
 import { Session } from '../core/session';
 import { Action } from '../shared/action';
 import { AgoPipe } from '../shared/ago';
-import { Deployer, isActive, joined, updateCount, versionOf } from '../shared/deployments';
+import { Deployer, isActive, joined, scopeOf, versionOf } from '../shared/deployments';
 import { StatusBadge, deploymentStatus } from '../shared/status';
+import { installable, updateSummary, updateText } from '../shared/updates';
 
 @Component({
   selector: 'app-stack-row',
@@ -23,13 +24,29 @@ import { StatusBadge, deploymentStatus } from '../shared/status';
         <div class="clip" [title]="message()">{{ message() || '…' }}</div>
         <small>{{ joined(last.finished ?? last.created | ago, details()) }}</small>
       } @else {
-        <small>{{ joined(s.file, updateCount(s.updates)) }}</small>
+        <small>{{ s.file }}</small>
+      }
+      @if (s.updates.length) {
+        <ul class="updates" aria-label="Actualizaciones de imágenes">
+          @for (u of s.updates; track u.service) {
+            <li
+              [title]="
+                [u.image, ...updateText(u)].join(
+                  '
+'
+                )
+              "
+            >
+              <strong>{{ u.service }}</strong> {{ updateSummary(u) }}
+            </li>
+          }
+        </ul>
       }
     </div>
     <div class="actions">
       @if (session.can('operator')) {
         <button [class.primary]="s.pending" [disabled]="active()" [appAction]="deploy">
-          Desplegar
+          {{ updatable() ? 'Actualizar' : 'Desplegar' }}
         </button>
       }
     </div>
@@ -41,7 +58,8 @@ export class StackRow {
   private readonly deployer = inject(Deployer);
   protected readonly session = inject(Session);
   protected readonly joined = joined;
-  protected readonly updateCount = updateCount;
+  protected readonly updateSummary = updateSummary;
+  protected readonly updateText = updateText;
 
   protected readonly status = computed(() => deploymentStatus(this.stack().last));
   protected readonly active = computed(() => isActive(this.stack().last));
@@ -50,13 +68,18 @@ export class StackRow {
     return last?.error || last?.message || '';
   });
   protected readonly details = computed(() => {
-    const { last, pending, updates } = this.stack();
+    const { last, pending } = this.stack();
     return joined(
-      last ? versionOf(last) : '',
+      last && scopeOf(last),
+      last && versionOf(last),
       pending && 'cambios sin desplegar',
-      updateCount(updates),
     );
   });
+
+  /** Desplegar solo cambiaría las imágenes: no hay nada pendiente en Git. */
+  protected readonly updatable = computed(
+    () => !this.stack().pending && this.stack().updates.some(installable),
+  );
 
   protected readonly deploy = () => this.deployer.deploy(this.stack().name);
 }

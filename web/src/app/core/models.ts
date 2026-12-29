@@ -29,6 +29,8 @@ export interface Deployment {
   message?: string;
   tag?: string;
   rollbackOf?: number;
+  /** Los que se actualizan. Si falta, es el stack entero. */
+  services?: string[];
   error?: string;
   created: string;
   started?: string;
@@ -53,7 +55,7 @@ export interface StackSummary {
   /** Hay cambios en Git sin desplegar. */
   pending: boolean;
   /** Servicios con imágenes nuevas. */
-  updates: number;
+  updates: ServiceUpdate[];
   last: Deployment | null;
   /** El último correcto. */
   current: Deployment | null;

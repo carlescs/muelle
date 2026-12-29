@@ -29,6 +29,10 @@ public sealed class ComposeConfig
         public Dictionary<string, JsonElement> DependsOn { get; set => field = value ?? []; } = [];
         [JsonPropertyName("container_name")]
         public string? ContainerName { get; set; }
+        [JsonPropertyName("network_mode")]
+        public string? NetworkMode { get; set; }
+        public string? Ipc { get; set; }
+        public string? Pid { get; set; }
         public List<Port> Ports { get; set => field = value ?? []; } = [];
         public int? Scale { get; set; }
         public DeployInfo? Deploy { get; set; }
@@ -91,6 +95,30 @@ public sealed class ComposeConfig
                 if (Services.ContainsKey(d) && seen.Add(d)) Visit(d);
             }
         }
+    }
+
+    /// <summary>
+    /// Los servicios indicados y los que hay que recrear o reiniciar con ellos, también los indirectos:
+    /// los que usan su red, su IPC o sus procesos, que se quedarían con los del contenedor borrado, y
+    /// los que lo piden con `restart: true` en depends_on.
+    /// </summary>
+    public List<string> WithDependents(IEnumerable<string> services)
+    {
+        List<string> all = [.. services];
+        for (var i = 0; i < all.Count; i++)
+        {
+            var name = all[i];
+            all.AddRange(Services.Where(x => !all.Contains(x.Key) && Follows(x.Value, name)).Select(x => x.Key).Order(StringComparer.Ordinal).ToArray());
+        }
+        return all;
+    }
+
+    private static bool Follows(Service s, string name)
+    {
+        var shared = "service:" + name;
+        return s.NetworkMode == shared || s.Ipc == shared || s.Pid == shared ||
+            s.DependsOn.TryGetValue(name, out var how) && how.ValueKind == JsonValueKind.Object &&
+            how.TryGetProperty("restart", out var restart) && restart.ValueKind == JsonValueKind.True;
     }
 
     /// <summary>El número de contenedores que pide el compose para un servicio.</summary>
