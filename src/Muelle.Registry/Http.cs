@@ -22,17 +22,15 @@ public static class Http
     /// <summary>
     /// Hace una petición, con la cabecera Authorization si authorization no está vacía, y sigue las
     /// redirecciones sin entregársela a otro servidor. who es con quien se habla, para el error: no
-    /// incluye la dirección, que se enseña en la interfaz y la de una descarga va firmada.
+    /// incluye la dirección, que se enseña en la interfaz y la de una descarga va firmada. Con json, el
+    /// cuerpo de la petición, no sigue redirecciones.
     /// </summary>
-    public static async Task<HttpResponseMessage> SendAsync(HttpMethod method, Uri url, string accept, string authorization, string who, CancellationToken ct)
+    public static async Task<HttpResponseMessage> SendAsync(HttpMethod method, Uri url, string accept, string authorization, string who, CancellationToken ct, byte[]? json = null)
     {
         var first = url;
         for (var hops = 0; ; hops++)
         {
-            using var req = new HttpRequestMessage(method, url);
-            req.Headers.TryAddWithoutValidation("Accept", accept);
-            req.Headers.TryAddWithoutValidation("User-Agent", "muelle");
-            if (authorization != "" && SameServer(first, url)) req.Headers.TryAddWithoutValidation("Authorization", authorization);
+            using var req = Request(method, url, accept, SameServer(first, url) ? authorization : "", json);
             HttpResponseMessage res;
             try
             {
@@ -47,10 +45,20 @@ public static class Http
             if (!redirects || res.Headers.Location is not { } location) return res;
             res.Dispose();
             var next = new Uri(url, location);
-            if (hops == MaxRedirects || next.Scheme != Uri.UriSchemeHttps && next.Scheme != first.Scheme)
+            if (json != null || hops == MaxRedirects || next.Scheme != Uri.UriSchemeHttps && next.Scheme != first.Scheme)
                 throw new Common.Failure($"{who} redirige a una dirección no válida");
             url = next;
         }
+    }
+
+    private static HttpRequestMessage Request(HttpMethod method, Uri url, string accept, string authorization, byte[]? json)
+    {
+        var req = new HttpRequestMessage(method, url);
+        req.Headers.TryAddWithoutValidation("Accept", accept);
+        req.Headers.TryAddWithoutValidation("User-Agent", "muelle");
+        if (authorization != "") req.Headers.TryAddWithoutValidation("Authorization", authorization);
+        if (json != null) req.Content = new ByteArrayContent(json) { Headers = { ContentType = new("application/json") } };
+        return req;
     }
 
     private static bool SameServer(Uri a, Uri b) => a.Scheme == b.Scheme && a.Authority == b.Authority;

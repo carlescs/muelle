@@ -114,8 +114,17 @@ export interface StackDetail {
   /** Del más nuevo al más antiguo. */
   deployments: Deployment[];
   updates: UpdateCheck | null;
+  /** Muelle puede abrir pull requests con los tags nuevos. */
+  canPropose: boolean;
   containers: Container[] | null;
   dockerError?: string;
+}
+
+export interface PullRequest {
+  number: number;
+  url: string;
+  /** Ya estaba abierto. */
+  existing: boolean;
 }
 
 export interface Release {

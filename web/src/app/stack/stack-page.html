@@ -64,6 +64,7 @@
   <app-updates-section
     [stack]="name()"
     [updates]="d.updates"
+    [canPropose]="d.canPropose"
     [deployments]="d.deployments"
     (checked)="updatesChecked($event)"
   />

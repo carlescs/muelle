@@ -110,6 +110,11 @@ internal sealed class RegistryInput
     public string Token { get; set => field = value?.Trim() ?? ""; } = "";
 }
 
+internal sealed class ProposeInput
+{
+    public string Service { get; set => field = value ?? ""; } = "";
+}
+
 internal sealed class PushInput
 {
     public string Ref { get; set => field = value ?? ""; } = "";
@@ -166,6 +171,8 @@ internal sealed record StackDetail
     /// <summary>Del más nuevo al más antiguo.</summary>
     public required List<Deployment> Deployments { get; init; }
     public CheckResult? Updates { get; init; }
+    /// <summary>Muelle puede abrir pull requests con los tags nuevos.</summary>
+    public bool CanPropose { get; init; }
     public List<Container>? Containers { get; init; }
     public string? DockerError { get; init; }
 }
@@ -180,6 +187,7 @@ internal sealed record StackDetail
 [JsonSerializable(typeof(StacksInput))]
 [JsonSerializable(typeof(StackInput))]
 [JsonSerializable(typeof(DeployInput))]
+[JsonSerializable(typeof(ProposeInput))]
 [JsonSerializable(typeof(PushInput))]
 [JsonSerializable(typeof(TelemetryInput))]
 [JsonSerializable(typeof(TelemetryView))]
@@ -206,6 +214,7 @@ internal sealed record StackDetail
 [JsonSerializable(typeof(List<string>))]
 [JsonSerializable(typeof(CheckResult))]
 [JsonSerializable(typeof(Notes))]
+[JsonSerializable(typeof(PullRequest))]
 [JsonSerializable(typeof(JsonElement))]
 internal sealed partial class ServerJson : JsonSerializerContext;
 
