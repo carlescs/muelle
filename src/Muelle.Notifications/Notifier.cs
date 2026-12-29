@@ -147,17 +147,20 @@ public sealed partial class Notifier
             var failedBefore = previous.TryGetValue(d.Stack, out var last) && last != Status.Success;
             previous[d.Stack] = d.Status;
             if (finished.Contains(d.Id) || applied is not { Enabled: true, Deployments: true }) continue;
-            if (d.Status != Status.Success)
-            {
-                ExpectProblems(d.Stack); // ya se está avisando: sus contenedores no son otra noticia
-                var again = st.Last(d.Stack, x => x.Id > d.Id && x.Status is Status.Queued or Status.Running) != null;
-                var title = d.Status == Status.Failed ? $"{d.Stack}: ha fallado el despliegue" : $"{d.Stack}: despliegue interrumpido";
-                Add(new("deployment.failed", d.Stack, title, $"{(d.Error.Length > 1000 ? d.Error[..1000] + "…" : d.Error)}\n{What(d)}" +
-                    (again ? "" : "\nNo se reintenta solo: hace falta otro cambio en Git o desplegarlo a mano.")));
-            }
+            if (d.Status != Status.Success) AddFailed(st, d);
             else if (failedBefore) Add(new("deployment.recovered", d.Stack, $"{d.Stack}: desplegado", "Ya funciona, tras el fallo anterior.\n" + What(d)));
         }
         finished = [.. ended.Select(d => d.Id)];
+    }
+
+    private void AddFailed(State st, Deployment d)
+    {
+        ExpectProblems(d.Stack); // ya se está avisando: sus contenedores no son otra noticia
+        var again = st.Last(d.Stack, x => x.Id > d.Id && x.Status is Status.Queued or Status.Running) != null;
+        var title = d.Status == Status.Failed ? $"{d.Stack}: ha fallado el despliegue" : $"{d.Stack}: despliegue interrumpido";
+        var error = d.Error.Length > 1000 ? d.Error[..1000] + "…" : d.Error;
+        Add(new("deployment.failed", d.Stack, title, $"{error}\n{What(d)}" +
+            (again ? "" : "\nNo se reintenta solo: hace falta otro cambio en Git o desplegarlo a mano.")));
     }
 
     private static string What(Deployment d)
@@ -182,41 +185,37 @@ public sealed partial class Notifier
         foreach (var s in st.Stacks)
         {
             if (updates.Result(s.Name) is not { } result) continue; // aún no se ha comprobado
-            string[] old = s.Announced.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-            var keep = new List<string>();
-            var fresh = false;
-            foreach (var u in result.Services)
-            {
-                // Si el registro no ha contestado no se sabe si sigue pendiente.
-                if (u.Error != "") keep.AddRange(old.Where(k => k.StartsWith(u.Service + " ", StringComparison.Ordinal)));
-                foreach (var (key, text) in News(u))
-                {
-                    if (!keep.Contains(key)) keep.Add(key);
-                    if (old.Contains(key)) continue;
-                    fresh = true;
-                    lines.Add($"{s.Name} › {u.Service}: {text}");
-                }
-            }
-            var next = string.Join('\n', keep);
-            if (fresh) announced[s.Name] = next;
+            var (next, fresh) = Compare(s, result);
+            lines.AddRange(fresh);
+            if (fresh.Count > 0) announced[s.Name] = next;
             else if (next != s.Announced) stale[s.Name] = next; // ya instaladas: si hay otra, será noticia
         }
         if (stale.Count > 0) await SaveAnnouncedAsync(stale);
         var all = string.Join('\n', lines);
-        if (all != "" && all == lastFresh)
-        {
-            Add(new("updates.available", announced.Count == 1 ? announced.Keys.First() : "",
-                lines.Count == 1 ? "Hay una imagen nueva" : $"Hay {lines.Count} imágenes nuevas", all)
-            { Announces = announced });
-            all = "";
-        }
+        var settled = all == lastFresh;
         lastFresh = all;
+        if (all == "" || !settled) return;
+        lastFresh = "";
+        Add(new("updates.available", announced.Count == 1 ? announced.Keys.First() : "",
+            lines.Count == 1 ? "Hay una imagen nueva" : $"Hay {lines.Count} imágenes nuevas", all)
+        { Announces = announced });
+    }
+
+    /// <summary>Lo que debe quedar apuntado como avisado en un stack y, en texto, lo que aún no lo está.</summary>
+    private static (string Next, List<string> Fresh) Compare(Stack s, CheckResult result)
+    {
+        string[] old = s.Announced.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        var news = result.Services.SelectMany(News).ToList();
+        // Si el registro no ha contestado no se sabe si sigue pendiente.
+        var unknown = result.Services.Where(u => u.Error != "").SelectMany(u => old.Where(k => k.StartsWith(u.Service + " ", StringComparison.Ordinal)));
+        var next = string.Join('\n', unknown.Concat(news.Select(n => n.Key)).Distinct());
+        return (next, [.. news.Where(n => !old.Contains(n.Key)).Select(n => $"{s.Name} › {n.Text}")]);
     }
 
     private static IEnumerable<(string Key, string Text)> News(ServiceUpdate u)
     {
-        if (u.NewerTag != "") yield return ($"{u.Service} {u.NewerTag}", $"{u.NewerTag} (ahora, {u.Image})");
-        if (u.Rebuilt) yield return ($"{u.Service} rebuilt", u.Latest != "" ? $"{u.Image} es ahora la {u.Latest}" : $"{u.Image} tiene una imagen nueva");
+        if (u.NewerTag != "") yield return ($"{u.Service} {u.NewerTag}", $"{u.Service}: {u.NewerTag} (ahora, {u.Image})");
+        if (u.Rebuilt) yield return ($"{u.Service} rebuilt", u.Latest != "" ? $"{u.Service}: {u.Image} es ahora la {u.Latest}" : $"{u.Service}: {u.Image} tiene una imagen nueva");
     }
 
     private Task SaveAnnouncedAsync(Dictionary<string, string> announced) => store.UpdateAsync(st =>

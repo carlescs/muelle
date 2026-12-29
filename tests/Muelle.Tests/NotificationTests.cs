@@ -19,8 +19,8 @@ public class NotificationTests : Test
     private sealed class Inbox
     {
         public ConcurrentQueue<(string Path, string Authorization, JsonElement Body)> Received { get; } = new();
-        public volatile int Status = 200;
-        public volatile int Refused;
+        public int Status { get; set; } = 200;
+        public int Refused { get; private set; }
         public string Url { get; private set; } = "";
 
         public static async Task<Inbox> StartAsync(Test test)

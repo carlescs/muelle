@@ -19,17 +19,7 @@ public sealed partial class HttpServer
     private async Task<object?> EditNotificationsAsync(HttpContext c)
     {
         var input = await c.JsonAsync(ServerJson.Default.NotificationsInput);
-        if (input.Url == "" && input.Enabled) throw UserError.Invalid("Escribe la dirección a la que enviar los avisos");
-        if (input.Url != "")
-        {
-            if (!Uri.TryCreate(input.Url, UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https"))
-                throw UserError.Invalid("La dirección debe ser como https://ntfy.sh/mi-tema");
-            if (url.UserInfo != "") throw UserError.Invalid("La dirección no puede llevar credenciales: usa las cabeceras");
-            if (input.Ntfy && (url.Segments.Length != 2 || url.AbsolutePath.EndsWith('/') || url.Query != "" || url.Fragment != ""))
-                throw UserError.Invalid("La dirección de ntfy es la del servidor y el tema, como https://ntfy.sh/mi-tema");
-        }
-        if (input.Headers is { } headers && Headers.Parse(headers) == null)
-            throw UserError.Invalid("Las cabeceras van una por línea, como «Authorization: Bearer …»");
+        Validate(input);
         await store.UpdateAsync(st =>
         {
             var old = st.Notifications;
@@ -44,5 +34,22 @@ public sealed partial class HttpServer
         });
         await notifier.TestAsync(c.RequestAborted);
         return NotificationsNow();
+    }
+
+    private static void Validate(NotificationsInput input)
+    {
+        if (input.Url == "" && input.Enabled) throw UserError.Invalid("Escribe la dirección a la que enviar los avisos");
+        if (input.Url != "") ValidateUrl(input);
+        if (input.Headers is { } headers && Headers.Parse(headers) == null)
+            throw UserError.Invalid("Las cabeceras van una por línea, como «Authorization: Bearer …»");
+    }
+
+    private static void ValidateUrl(NotificationsInput input)
+    {
+        if (!Uri.TryCreate(input.Url, UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https"))
+            throw UserError.Invalid("La dirección debe ser como https://ntfy.sh/mi-tema");
+        if (url.UserInfo != "") throw UserError.Invalid("La dirección no puede llevar credenciales: usa las cabeceras");
+        if (input.Ntfy && (url.Segments.Length != 2 || url.AbsolutePath.EndsWith('/') || url.Query != "" || url.Fragment != ""))
+            throw UserError.Invalid("La dirección de ntfy es la del servidor y el tema, como https://ntfy.sh/mi-tema");
     }
 }
