@@ -33,6 +33,8 @@ Un proyecto por capa en `src/`, con las dependencias en un solo sentido: `Server
 
 **Estado (`Store`).** Todo `State` (repos, stacks, despliegues) vive en memoria; PostgreSQL es la copia persistente. Se lee con `Snapshot()`, que devuelve una copia, y se cambia solo dentro de `UpdateAsync(state => …)`, que guarda las diferencias en una transacción y publica el evento `state`. La función de `UpdateAsync` puede ejecutarse dos veces (reintento si `meta.revision` no coincide), así que no debe tener efectos externos. Un campo persistente nuevo requiere una migración y tocar `LoadAsync` y `SaveAsync` en `Postgres.cs`. Los usuarios y sesiones van aparte: `Auth` consulta la base de datos directamente.
 
+**Secretos.** `Postgres.cs` los cifra y descifra con `SecretBox`; en memoria están sin cifrar. Una columna nueva con un secreto pasa por `box.Seal` y `Open` con su propio sitio (`"tabla.columna clave"`) y se añade a `ForgetSecretsAsync`. La clave es `<datos>/clave-secretos`, y `meta.key_check` dice si la base de datos está cifrada y con cuál. Nunca crees otra clave si `key_check` no está vacío.
+
 **Migraciones.** `src/Muelle.Store/migrations/*.sql` se aplican por orden de nombre y la versión es su posición en la lista. Añade ficheros al final; no edites los publicados.
 
 **Despliegue (`Deploy`).** Botón, webhooks y sondeo acaban en `State.Enqueue`: hay como mucho un despliegue en cola por stack (el nuevo sustituye al anterior y hereda su tag) y se ejecutan de uno en uno. `DeployEngine` descarga el commit, lo extrae en `<datos>/stacks/<nombre>`, escribe un override de Compose, ejecuta `pull` y `up`, espera a que los contenedores estén sanos y guarda sus imágenes fijadas, que son las que usa la vuelta atrás.

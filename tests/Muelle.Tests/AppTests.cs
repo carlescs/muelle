@@ -15,6 +15,7 @@ public class AppTests : Test
     [InlineData("nada")]
     [InlineData("reset-password")]
     [InlineData("healthcheck x")]
+    [InlineData("forget-secrets x")]
     public async Task RejectsUnknownCommands(string args) =>
         Assert.Contains("uso:", (await Assert.ThrowsAsync<Failure>(() => NewApp([]).RunAsync(args.Split(' '), Ct))).Message);
 
@@ -29,6 +30,7 @@ public class AppTests : Test
         Assert.DoesNotContain("secreta", await FailAsync(env) + await FailAsync(env, "reset-password", "admin"));
         env = new() { ["MUELLE_DATABASE_URL"] = await Postgres.UrlAsync(this), ["MUELLE_DATA_DIR"] = TempDir(), ["MUELLE_PASSWORD"] = "corta" };
         Assert.Contains("MUELLE_PASSWORD", await FailAsync(env));
+        Assert.Contains("nada que olvidar", await FailAsync(env, "forget-secrets"));
     }
 
     /// <summary>

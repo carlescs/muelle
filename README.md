@@ -81,7 +81,25 @@ Para hacer una copia de seguridad:
 sudo docker exec muelle-db pg_dump -U muelle muelle > muelle.sql
 ```
 
+Guarda también, en otro sitio, `data/clave-secretos`: sin ese fichero no se pueden leer los [secretos cifrados](#secretos-cifrados) de la copia.
+
 Los registros de cada despliegue y las copias de Git están en `data/`. Si vienes de la primera versión, `data/state.json` se importa al arrancar.
+
+### Secretos cifrados
+
+La base de datos guarda cifrados (AES-256-GCM) los tokens de Git, las variables de los stacks, los secretos de los webhooks, la dirección de los avisos y las cabeceras de los avisos y de la telemetría. La clave, `data/clave-secretos`, se crea sola la primera vez que arranca Muelle, que cifra entonces lo que ya hubiera. No hay que configurar nada.
+
+- **De qué protege.** De quien consiga una copia de la base de datos, o acceso solo a ella. No de quien entre en el NAS o lea la carpeta `data/`: ahí está la clave, y los `.env` de los stacks tienen que estar sin cifrar para que Compose los lea.
+- **Las copias antiguas siguen sin cifrar.** Bórralas o cambia los tokens que contengan.
+- **No se puede volver a una versión anterior de Muelle** sin restaurar una copia de antes de actualizar. Haz una.
+
+Si la clave falta o no es la de esa base de datos, Muelle no arranca. Recupera el fichero de una copia. Si se ha perdido, esto borra los secretos, y solo eso:
+
+```bash
+sudo docker compose run --rm muelle forget-secrets
+```
+
+Después, reinicia Muelle y escribe otra vez los tokens, las variables y los avisos. Los webhooks tienen secretos nuevos. El despliegue automático queda desactivado en todos los stacks, para que ninguno se despliegue sin sus variables.
 
 ## Adoptar stacks que ya funcionan
 
@@ -250,7 +268,7 @@ El tag llega al compose en la variable que elijas en el stack (`LYDIUS_VERSION`,
 ## Seguridad
 
 - Muelle usa el socket de Docker: quien entre en la web, o pueda escribir en un repositorio con despliegue automático, controla el NAS. No publiques el puerto 8085 en internet.
-- El token de Git, las variables, los secretos y las cabeceras de la telemetría y de los avisos se guardan sin cifrar en la base de datos. Protege sus copias de seguridad. Las credenciales de los registros de imágenes tampoco se cifran: están en `home/.docker/config.json`, en la carpeta de datos. Las contraseñas de los usuarios se guardan con Argon2id.
+- Los secretos se guardan [cifrados en la base de datos](#secretos-cifrados), pero no en la carpeta `data/`: protégela. Las credenciales de los registros de imágenes no se cifran, porque las lee Docker: están en `home/.docker/config.json`, en la carpeta de datos. Las contraseñas de los usuarios se guardan con Argon2id.
 - Si tu proxy no es un contenedor, `MUELLE_BLOCK_CONTAINERS=true` cierra la interfaz a los demás contenedores de sus redes. Con Traefik, déjalo en `false`.
 - Un token que puede [crear pull requests](#crear-el-pull-request) también puede escribir en la rama que se despliega, y quien lo robe controlaría el NAS. Dáselo a un solo repositorio, con caducidad, y protege la rama en GitHub.
 - Con token, Git no sigue redirecciones, para no entregarlo a otro servidor. Usa la URL definitiva del repositorio (en GitLab, acabada en `.git`).
