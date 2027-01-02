@@ -109,12 +109,14 @@ public sealed partial class HttpServer
     {
         var input = await c.JsonAsync(ServerJson.Default.StackInput);
         if (!ValidVariable.IsMatch(input.TagVar)) throw UserError.Invalid("Nombre de variable no válido");
+        if (input.Rolling is { } chosen && chosen.Exists(x => x == null || !ValidService.IsMatch(x))) throw UserError.Invalid("Nombre de servicio no válido");
         var name = c.Route("name");
         await store.UpdateAsync(st =>
         {
             var x = st.Stack(name) ?? throw UserError.NotFound();
             (x.Env, x.TagVar) = (input.Env.Replace("\r\n", "\n"), input.TagVar);
             (x.AutoDeploy, x.AutoRollback) = (input.AutoDeploy, input.AutoRollback);
+            if (input.Rolling != null) x.Rolling = [.. input.Rolling.Distinct().Order(StringComparer.Ordinal)];
         });
         return null;
     }

@@ -73,6 +73,8 @@ internal sealed class StackInput
     public string TagVar { get; set => field = value ?? ""; } = "";
     public bool AutoDeploy { get; set; }
     public bool AutoRollback { get; set; }
+    /// <summary>Si es null, se conservan los guardados: una pestaña abierta antes de actualizar Muelle no los envía.</summary>
+    public List<string>? Rolling { get; set; }
 }
 
 internal sealed class DeployInput

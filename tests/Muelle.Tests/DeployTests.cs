@@ -122,6 +122,36 @@ public class DeployTests : Test
         Assert.Equal((Status.Success, good.Commit), (back.Status, back.Commit));
     }
 
+    /// <summary>Elegir un servicio en la web equivale a ponerle la etiqueta, salvo al volver a un compose que no lo admite.</summary>
+    [Fact]
+    public async Task RollingChosenInSettings()
+    {
+        var f = await FixtureAsync("a");
+        (f.Engine.HealthTimeout, f.Engine.Stable) = (TimeSpan.FromSeconds(1), TimeSpan.Zero);
+        const string named = """{"services":{"app":{"container_name":"a-app-1"}}}""";
+        await FakeComposeAsync(f, "nada", named);
+        var old = await f.DeployAsync(new() { Stack = "a" });
+        Assert.Equal(Status.Success, old.Status);
+
+        await f.Store.UpdateAsync(st => st.Stacks[0].Rolling = ["app", "quitado"]);
+        var rejected = await f.DeployAsync(new() { Stack = "a" });
+        Assert.Equal(Status.Failed, rejected.Status);
+        Assert.Contains("container_name", rejected.Error);
+        Assert.DoesNotContain(" up ", f.Log(rejected.Id));
+        await Assert.ThrowsAsync<Failure>(() => f.Engine.PreviewAsync("a", new(Stream.Null), Ct));
+        var back = await f.DeployAsync(new() { Stack = "a", RollbackOf = old.Id });
+        Assert.Equal(Status.Success, back.Status);
+        Assert.Contains("Se actualiza con corte", f.Log(back.Id));
+
+        await FakeComposeAsync(f, "*\"--scale app=2 app\"");
+        var d = await f.DeployAsync(new() { Stack = "a" });
+        Assert.Equal(Status.Failed, d.Status);
+        Assert.Contains("sigue la anterior", d.Error);
+        using var seen = new MemoryStream();
+        await f.Engine.PreviewAsync("a", new(seen), Ct);
+        Assert.Contains("sin corte: app", Encoding.UTF8.GetString(seen.ToArray()));
+    }
+
     /// <summary>Ejecuta la cola hasta vaciarla y devuelve los despliegues por orden de ejecución, como stack:origen:estado.</summary>
     private static async Task<string[]> DrainAsync(Fixture f, params string[] stacks)
     {

@@ -25,6 +25,7 @@ function detail(...deployments: Deployment[]): StackDetail {
       tagVar: 'TAG',
       autoDeploy: true,
       autoRollback: false,
+      rolling: [],
       hookSecret: 's',
     },
     summary: {
@@ -136,7 +137,36 @@ describe('StackPage', () => {
       tagVar: 'TAG',
       autoDeploy: true,
       autoRollback: true,
+      rolling: [],
     });
+  });
+
+  it('elige qué servicios se actualizan sin corte, salvo los que lo deciden en su compose', async () => {
+    const container = (service: string, rolling: '' | 'true' | 'false' = '') => ({
+      name: `web-${service}-1`,
+      service,
+      rolling,
+      image: 'x',
+      state: 'running',
+      health: '',
+      exitCode: 0,
+    });
+    const body = detail(deployment(1, 'success'));
+    body.containers = [container('web'), container('api', 'true'), container('db', 'false')];
+    body.stack.rolling = ['viejo', 'db'];
+    await answer(body);
+    const boxes = [...page.querySelectorAll<HTMLInputElement>('fieldset input')];
+    const names = boxes.map((x) => x.closest('label')!.textContent!.trim().split(/\s/)[0]);
+    expect(names).toEqual(['api', 'db', 'viejo', 'web']);
+    expect(boxes.map((x) => x.checked)).toEqual([true, false, true, false]);
+    expect(boxes.map((x) => x.disabled)).toEqual([true, true, false, false]);
+
+    boxes[2].click();
+    boxes[3].click();
+    page.querySelector('form')!.dispatchEvent(new Event('submit'));
+    await settle();
+    const { request } = http.expectOne((r) => r.method === 'PUT');
+    expect(request.body.rolling).toEqual(['db', 'web']);
   });
 
   it('crea un solo PR para los servicios con la misma imagen', async () => {

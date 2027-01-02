@@ -3,11 +3,24 @@ using System.Text;
 using Muelle.Command;
 using Muelle.Common;
 using Muelle.Docker;
+using Muelle.Model;
 
 namespace Muelle.Deploy;
 
 public sealed partial class DeployEngine
 {
+    /// <summary>
+    /// Añade a los servicios que se sustituyen sin corte los elegidos en la web. Si alguno no lo admite,
+    /// falla antes de tocar nada; sin strict, lo actualiza con corte. Así, volver a un compose de antes de
+    /// adaptarlo no falla por una opción que se activó después.
+    /// </summary>
+    private static void ChooseRolling(ComposeConfig cfg, Stack s, Output log, bool strict)
+    {
+        var problems = cfg.Choose(s.Rolling);
+        if (strict && problems.Count > 0) throw new Failure(string.Join('\n', problems) + "\nCámbialo en el compose o desmarca el servicio en la configuración del stack");
+        foreach (var x in problems) log.WriteLine($"{x}. Se actualiza con corte");
+    }
+
     /// <summary>
     /// Sustituye sin corte los servicios que lo piden y han cambiado. Después hay que ejecutar el `up`
     /// normal, que da por buenos los contenedores nuevos y actualiza el resto. Si only no está vacío, no

@@ -45,6 +45,11 @@ public sealed class Stack
     public bool AutoDeploy { get; set; }
     /// <summary>Si un despliegue falla y deja los contenedores a medias, vuelve solo al último correcto.</summary>
     public bool AutoRollback { get; set; }
+    /// <summary>
+    /// Los servicios que se sustituyen sin corte, elegidos en la web. La etiqueta del compose, si está,
+    /// tiene prioridad. Se sustituye entera, no se modifica.
+    /// </summary>
+    public List<string> Rolling { get; set => field = value ?? []; } = [];
     public string HookSecret { get; set; } = "";
     /// <summary>Hash de la carpeta en el último commit visto.</summary>
     public string HeadTree { get; set; } = "";

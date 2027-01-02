@@ -235,6 +235,7 @@ public sealed partial class DeployEngine(StateStore store, GitClient git, Docker
         else foreach (var (service, image) in target.Images) log.WriteLine($"{service} -> {image}");
 
         (c, var cfg) = await OverrideAsync(c, s, repo, commit, dir, target?.Images ?? [], ct);
+        ChooseRolling(cfg, s, log, strict: target == null);
         var only = await UpAsync(c, cfg, d, ct);
         d.Deployed = Deployed(store.Snapshot(), s.Name, only, await docker.ContainersAsync(s.Name, ct));
         d.Images = await docker.PinnedAsync(s.Name, cfg, d.Id, ct);
@@ -341,6 +342,7 @@ public sealed partial class DeployEngine(StateStore store, GitClient git, Docker
         var c = new Compose(docker, name, Path.Combine(dir, s.File), log) { Env = ComposeEnv(s, st.LastSuccess(name)?.Tag ?? "") };
         await c.RunAsync(ct, "config", "--quiet");
         (c, var cfg) = await OverrideAsync(c, s, repo, commit, dir, [], ct);
+        ChooseRolling(cfg, s, log, strict: true);
         if (cfg.Rolling() is { Count: > 0 } names) log.WriteLine("Al desplegar, si cambian, se sustituyen sin corte: " + string.Join(", ", names));
         await c.RunAsync(ct, "--dry-run", "up", "-d", "--remove-orphans");
     }

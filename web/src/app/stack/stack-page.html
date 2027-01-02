@@ -87,7 +87,7 @@
   }
 
   @if (session.can('admin')) {
-    <app-stack-settings [stack]="d.stack" />
+    <app-stack-settings [stack]="d.stack" [containers]="d.containers ?? []" />
     <h2>Quitar de Muelle</h2>
     <p class="muted">Los contenedores, volúmenes y datos siguen como están.</p>
     <button type="button" class="danger" (click)="removing.set(true)">Quitar stack</button>
