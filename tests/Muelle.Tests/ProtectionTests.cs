@@ -36,6 +36,15 @@ public class ProtectionTests : Test
         }
     }
 
+    /// <summary>.NET falla al leer las redes si Docker crea o borra una a la vez.</summary>
+    [Fact]
+    public void RetriesReadingTheNetworks()
+    {
+        var failures = 3;
+        Assert.Equal("redes", Peers.Retry(() => failures-- > 0 ? throw new ArgumentException("An invalid IP address was specified.") : "redes"));
+        Assert.Throws<ArgumentException>(() => Peers.Retry<string>(() => throw new ArgumentException("siempre"))); // y la petición no pasa
+    }
+
     [Theory]
     [InlineData("GET", "cross-site", "", false)]
     [InlineData("POST", "", "", false)] // no es un navegador
