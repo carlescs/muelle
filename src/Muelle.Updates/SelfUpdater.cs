@@ -244,14 +244,15 @@ public sealed class SelfUpdater(StateStore store, DockerClient docker, UpdateChe
             if (u.Error == "") await TryAsync(() => docker.UntagAsync(u.Keep, ct));
             await TryAsync(() => store.DropBackupAsync(ct));
         }
-        Current = u with { Settled = true };
+        var settled = u with { Settled = true };
         await TryAsync(() =>
         {
-            Current.Write(store.Dir);
+            settled.Write(store.Dir);
             return Task.CompletedTask;
         });
         paused?.Dispose();
         paused = null;
+        Current = settled; // lo último: desde aquí se puede pedir otra
         Changed();
 
         async Task TryAsync(Func<Task> f)

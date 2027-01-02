@@ -21,6 +21,11 @@ describe('SelfUpdatePage', () => {
   let page: HTMLElement;
   let http: HttpTestingController;
 
+  // El navegador de las pruebas no tiene <dialog>.
+  beforeEach(() => {
+    HTMLDialogElement.prototype.showModal = vi.fn();
+  });
+
   async function open(state: Partial<SelfUpdate>): Promise<void> {
     TestBed.configureTestingModule({
       providers: [
