@@ -16,6 +16,8 @@ public class PullRequestTests : Test
     private sealed class FakeGitHub
     {
         public string Compose { get; set; } = "";
+        /// <summary>El .env que hay junto al compose; null si no está.</summary>
+        public string? Env { get; set; }
         public string Mode { get; set; } = "100755";
         public string Pulls { get; set; } = "[]";
         /// <summary>Con qué responde en vez de lo normal, por «MÉTODO ruta».</summary>
@@ -54,7 +56,8 @@ public class PullRequestTests : Test
                 case "GET pulls": return (200, Pulls);
                 case "GET git/ref/heads/main": return (200, """{"object":{"sha":"c0ffee1234"}}""");
                 case "GET git/commits/c0ffee1234": return (200, """{"sha":"c0ffee1234","tree":{"sha":"base"}}""");
-                case "GET git/trees/base": return (200, $$"""{"sha":"base","tree":[{"path":"a","mode":"040000","sha":"x"},{"path":"a/compose.yaml","mode":"{{Mode}}","sha":"b10b"}]}""");
+                case "GET git/trees/base": return (200, $$"""{"sha":"base","tree":[{"path":"a","mode":"040000","sha":"x"},{"path":"a/compose.yaml","mode":"{{Mode}}","sha":"b10b"}{{(Env == null ? "" : """,{"path":"a/.env","mode":"100644","sha":"e27"}""")}}]}""");
+                case "GET git/blobs/e27": return (200, $$"""{"content":"{{Convert.ToBase64String(Encoding.UTF8.GetBytes(Env!))}}"}""");
                 case "GET git/blobs/b10b": return (200, $$"""{"content":"{{Convert.ToBase64String(Encoding.UTF8.GetBytes(Compose))}}\n"}""");
                 case "POST git/trees": return (201, """{"sha":"arbol","tree":[]}""");
                 case "POST git/commits": return (201, """{"sha":"nuevo"}""");
@@ -172,6 +175,66 @@ public class PullRequestTests : Test
         Assert.Contains("enlace", (await propose(400)).GetProperty("error").GetString());
     }
 
+    [Fact]
+    public async Task ChangesTheEnvFile()
+    {
+        var (gitHub, propose, host, f) = await StartAsync();
+        gitHub.Compose = $"image: {host}/web:${{VERSION:-0.1}}\nimage: {host}/worker:$VERSION\nimage: db:1.0\n";
+        Assert.Contains("a mano", (await propose(400)).GetProperty("error").GetString()); // sin .env
+
+        gitHub.Env = "# VERSION=1.0\nPASSWORD=x\nVERSION=1.0\n";
+        await propose(200);
+        var file = Assert.Single(gitHub.Sent["git/trees"].GetProperty("tree").EnumerateArray());
+        Assert.Equal(("a/.env", "100644", "# VERSION=1.0\nPASSWORD=x\nVERSION=1.1\n"),
+            (file.GetProperty("path").GetString(), file.GetProperty("mode").GetString(), file.GetProperty("content").GetString()));
+        Assert.Equal(["refs/heads/muelle/a/VERSION-1.1"], gitHub.Branches);
+        var body = gitHub.Sent["pulls"].GetProperty("body").GetString()!;
+        Assert.Contains("en `a/.env`", body);
+        Assert.Contains($"`{host}/worker:1.0`", body);
+        Assert.DoesNotContain("PASSWORD", body);
+
+        // Otra imagen con la misma variable encuentra el mismo pull request.
+        gitHub.Pulls = """[{"number":3,"head":{"ref":"muelle/a/VERSION-1.1","repo":{"full_name":"yo/stacks"}},"base":{"ref":"main","repo":{"full_name":"yo/stacks"}}}]""";
+        Assert.True((await propose(200)).GetProperty("existing").GetBoolean());
+        gitHub.Pulls = "[]";
+
+        // Con la imagen también escrita tal cual, cambian los dos ficheros.
+        gitHub.Compose += $"image: {host}/web:1.0\n";
+        await propose(200);
+        Assert.Equal(["a/compose.yaml", "a/.env"], gitHub.Sent["git/trees"].GetProperty("tree").EnumerateArray().Select(e => e.GetProperty("path").GetString()));
+        Assert.Contains("refs/heads/muelle/a/web-1.1", gitHub.Branches);
+
+        // Lo que Muelle añade al .env tiene prioridad: cambiar el de Git no serviría.
+        await f.Store.UpdateAsync(st => st.Stacks[0].Env = "VERSION=1.0");
+        Assert.Contains("en sus ajustes", (await propose(400)).GetProperty("error").GetString());
+    }
+
+    [Theory]
+    [InlineData("web:${V}", "V=1.0", "V=1.1")]
+    [InlineData("web:${V}", "V=0.9\r\nexport V = '1.0' # esta\r\nW=1.0", "V=0.9\r\nexport V = '1.1' # esta\r\nW=1.0")]
+    [InlineData("web:${A}.${B}", "A=1\nB=0", "A=1\nB=1")]
+    [InlineData("${NAME:-web}:1.${B:?falta la B}", "B=0", "B=1")]
+    [InlineData("$IMAGE", "IMAGE=\"web:1.0\"", "IMAGE=\"web:1.1\"")]
+    public void ChangesTheVariable(string image, string env, string expected)
+    {
+        var compose = $"image: {image}\n";
+        var change = ImageChange.Create(compose, env, new() { File = "compose.yaml" }, "", new() { Image = "web:1.0" }, "1.1");
+        Assert.Equal((compose, expected), (change.Compose, change.Env));
+        Assert.Empty(change.Others);
+    }
+
+    [Theory]
+    [InlineData("web:${V:-1.0}", "", "no está en .env")]
+    [InlineData("web:${V}", "B=1.0\nV=$B", "a mano")]
+    [InlineData("web:${V}", "V=1.1", "despliega el stack")]
+    [InlineData("web:${TAG}", "TAG=0.9", "CI")]
+    [InlineData("web:${A}.0", "A=1", "No está claro")]
+    public void ExplainsTheVariable(string image, string env, string why)
+    {
+        var e = Assert.Throws<UserError>(() => ImageChange.Create($"image: {image}", env, new() { File = "compose.yaml", TagVar = "TAG" }, "1.0", new() { Image = "web:1.0" }, "1.1"));
+        Assert.Contains(why, e.Message);
+    }
+
     [Theory]
     [InlineData("image: web:1.1", "despliega el stack")]
     [InlineData("image: web:${VERSION}", "a mano")]
@@ -180,7 +243,7 @@ public class PullRequestTests : Test
     [InlineData("# image: web:1.0", "a mano")]
     public void ReplacesOnlyWhatRuns(string compose, string why)
     {
-        var e = Assert.Throws<UserError>(() => UpdateChecker.ReplaceImage(compose, "compose.yaml", new() { Image = "web:1.0" }, "1.1"));
+        var e = Assert.Throws<UserError>(() => ImageChange.Create(compose, "", new() { File = "compose.yaml" }, "", new() { Image = "web:1.0" }, "1.1"));
         Assert.Contains(why, e.Message);
     }
 }

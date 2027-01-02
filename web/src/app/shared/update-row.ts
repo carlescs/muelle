@@ -52,7 +52,7 @@ import { hasUpdate, updateText } from './updates';
         </a>
       } @else if (session.can('operator') && canPropose() && s.newerTag) {
         <button
-          title="Propone el cambio de tag en GitHub"
+          title="Propone el cambio de versión en GitHub"
           [attr.aria-label]="'Crear PR para ' + s.service"
           [appAction]="propose"
         >
