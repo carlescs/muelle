@@ -27,13 +27,22 @@ public class ProtectionTests : Test
     [Fact]
     public async Task BlockPeers()
     {
-        foreach (var (ip, want) in new[] { (IPAddress.Loopback, 200), (IPAddress.IPv6Loopback, 200), (null, 403) })
+        foreach (var (ip, want) in new[] { (IPAddress.Loopback, 200), (IPAddress.IPv6Loopback, 200), (IPAddress.Parse("203.0.113.9"), 200), (null, 403) })
         {
             var c = new DefaultHttpContext();
             c.Connection.RemoteIpAddress = ip;
             await Peers.Block(c, _ => Task.CompletedTask);
             Assert.Equal(want, c.Response.StatusCode);
         }
+    }
+
+    /// <summary>.NET falla al leer las redes si Docker crea o borra una a la vez.</summary>
+    [Fact]
+    public void RetriesReadingTheNetworks()
+    {
+        var failures = 3;
+        Assert.Equal("redes", Peers.Retry(() => failures-- > 0 ? throw new ArgumentException("An invalid IP address was specified.") : "redes"));
+        Assert.Throws<ArgumentException>(() => Peers.Retry<string>(() => throw new ArgumentException("siempre"))); // y la petición no pasa
     }
 
     [Theory]

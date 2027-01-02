@@ -5,6 +5,9 @@ export const hasUpdate = (s: ServiceUpdate): boolean => s.rebuilt || !!s.newerTa
 /** Basta con desplegar; lo demás se cambia en Git. */
 export const installable = (s: ServiceUpdate): boolean => s.rebuilt && !s.pinned;
 
+/** Hay algo que solo se consigue cambiando el compose. Una imagen puede tener también algo instalable. */
+export const needsChange = (s: ServiceUpdate): boolean => !!s.newerTag || (s.rebuilt && s.pinned);
+
 /** Lo que hay de nuevo, en pocas palabras. */
 export function updateSummary(s: ServiceUpdate): string {
   if (s.newerTag) return `versión nueva: ${s.newerTag}`;
@@ -22,7 +25,7 @@ export function updateText(s: ServiceUpdate): string[] {
     out.push(`Hay una imagen más reciente${to}. ${how}`);
   }
   if (s.newerTag)
-    out.push(`Hay una versión más nueva: ${s.newerTag}. Cambia el tag en el compose para usarla.`);
+    out.push(`Hay una versión más nueva: ${s.newerTag}. Cambia el tag en Git para usarla.`);
   return out;
 }
 

@@ -236,6 +236,44 @@ describe('UpdatesPage', () => {
     expect(button('Buscar').disabled).toBe(false);
   });
 
+  it('filtra lo que se instala directamente y lo que necesita un PR', async () => {
+    const newer = { ...rebuilt('db'), rebuilt: false, newerTag: '2' };
+    const pinned = { ...rebuilt('cache'), pinned: true };
+    const both = { ...rebuilt('app'), newerTag: '3' };
+    await open(state(stack('a', rebuilt('web'), newer), stack('b', pinned), stack('c', both)));
+    const rows = () =>
+      [...page.querySelectorAll('.row.update strong')].map((e) => e.textContent!.trim());
+    const filters = () =>
+      [...page.querySelectorAll('.filters button')].map((b) =>
+        b.textContent!.trim().split(/\s+/).join(' '),
+      );
+    expect(filters()).toEqual(['Todas 4', 'Directas 2', 'Necesitan PR 3']);
+    expect(rows()).toEqual(['web', 'db', 'cache', 'app']);
+    box('web').click();
+    await settle();
+
+    button('Necesitan PR').click();
+    await settle();
+    expect(button('Necesitan PR').getAttribute('aria-pressed')).toBe('true');
+    expect(rows()).toEqual(['db', 'cache', 'app']);
+    expect(page.querySelector('.selection')).toBeNull(); // no se actualiza lo que no se ve
+
+    button('Directas').click();
+    await settle();
+    expect(rows()).toEqual(['web', 'app']);
+    expect(box('web').checked).toBe(true);
+  });
+
+  it('dice que nada pasa el filtro', async () => {
+    await open(state(stack('a', rebuilt('web'))));
+    button('Necesitan PR').click();
+    await settle();
+    expect(page.textContent).toContain('Ninguna con este filtro');
+    button('Todas').click();
+    await settle();
+    expect(box('web')).toBeTruthy();
+  });
+
   it('no deja marcar lo que se cambia en Git ni enseña casillas a quien solo mira', async () => {
     const newer = { ...rebuilt('db'), rebuilt: false, newerTag: '2' };
     const body = state(stack('a', newer), { ...stack('b'), unchecked: ['app'] });

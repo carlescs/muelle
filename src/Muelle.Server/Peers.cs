@@ -22,8 +22,32 @@ internal static class Peers
     /// Las direcciones de este equipo. Se miran en cada petición: un contenedor se puede conectar a
     /// otra red en marcha.
     /// </summary>
-    private static IEnumerable<(IPAddress, int)> Local() =>
-        NetworkInterface.GetAllNetworkInterfaces().SelectMany(n => n.GetIPProperties().UnicastAddresses).Select(a => (a.Address, a.PrefixLength));
+    private static IEnumerable<(IPAddress, int)> Local()
+    {
+        foreach (var address in Retry(Read)) yield return address; // solo se leen si hacen falta
+    }
+
+    private static List<(IPAddress, int)> Read() =>
+        [.. NetworkInterface.GetAllNetworkInterfaces().SelectMany(n => n.GetIPProperties().UnicastAddresses).Select(a => (a.Address, a.PrefixLength))];
+
+    /// <summary>
+    /// Repite la lectura si falla: .NET lanza una excepción si una red aparece o desaparece mientras las
+    /// recorre, y Docker las crea y las borra al desplegar. Si sigue fallando, la petición no pasa.
+    /// </summary>
+    internal static T Retry<T>(Func<T> read)
+    {
+        for (var left = 10; ; left--)
+        {
+            try
+            {
+                return read();
+            }
+            catch (Exception e) when (left > 1 && e is ArgumentException or NetworkInformationException)
+            {
+                // Han cambiado las redes a medias: se vuelven a leer. El último fallo sí sale.
+            }
+        }
+    }
 
     /// <summary>
     /// Indica si ip está en una de las redes locales sin ser este equipo ni la puerta de enlace, que en

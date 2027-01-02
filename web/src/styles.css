@@ -243,6 +243,17 @@
   .row.update .pick:has(input:disabled) {
     color: var(--color-muted);
   }
+  .filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .filters button[aria-pressed='true'] {
+    border-color: var(--color-accent);
+    background: var(--color-hover);
+    font-weight: 650;
+  }
   /* Queda a la vista al desplazar la lista, por encima de la barra del móvil. */
   .selection {
     position: sticky;
