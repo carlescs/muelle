@@ -226,6 +226,23 @@ public class DockerTests : Test
         else Assert.Contains(want, Assert.Throws<Failure>(cfg.Check).Message);
     }
 
+    /// <summary>Lo elegido en la web se suma a las etiquetas, que tienen prioridad.</summary>
+    [Fact]
+    public void ChooseRolling()
+    {
+        var cfg = Parse("""
+            {"services":{
+            "etiqueta":{"labels":{"muelle.rolling":"true"}},
+            "no":{"labels":{"muelle.rolling":"false"},"container_name":"no"},
+            "nombre":{"container_name":"x"},
+            "puerto":{"ports":[{"target":80,"published":"8080"}]},
+            "web":{}}}
+            """);
+        var problems = cfg.Choose(["no", "nombre", "puerto", "quitado", "web"]);
+        Assert.Equal(["etiqueta", "web"], cfg.Rolling());
+        Assert.Collection(problems, x => Assert.Contains("container_name", x), x => Assert.Contains("8080", x));
+    }
+
     [Fact]
     public void RollingOrder()
     {

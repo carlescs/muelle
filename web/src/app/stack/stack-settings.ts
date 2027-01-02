@@ -1,7 +1,7 @@
 import { Component, computed, inject, input, linkedSignal, untracked } from '@angular/core';
 import { FormField, FormRoot, form } from '@angular/forms/signals';
 import { Api } from '../core/api';
-import { Stack } from '../core/models';
+import { Container, Stack } from '../core/models';
 import { Toaster } from '../core/toaster';
 import { CopySecret } from '../shared/copy-secret';
 import { Field } from '../shared/field';
@@ -32,6 +32,34 @@ import { filled } from '../shared/validators';
           ></span
         >
       </label>
+      <fieldset class="mb-3.5">
+        <legend class="font-semibold">Actualizar sin corte</legend>
+        <p class="help mt-0 mb-2">
+          El contenedor antiguo sigue en marcha hasta que el nuevo supera su healthcheck. Hace falta
+          un healthcheck y un proxy delante, sin puertos fijos ni container_name. No lo actives en
+          bases de datos ni en nada que no admita dos copias a la vez.
+        </p>
+        @for (s of services(); track s.name) {
+          <label class="check">
+            <input
+              type="checkbox"
+              [checked]="s.rolling"
+              [disabled]="s.fixed"
+              (change)="toggleRolling(s.name, $event)"
+            />
+            <span
+              >{{ s.name }}
+              @if (s.fixed) {
+                <small>Lo decide la etiqueta muelle.rolling de su compose.</small>
+              } @else if (s.missing) {
+                <small>Ahora no tiene ningún contenedor.</small>
+              }
+            </span>
+          </label>
+        } @empty {
+          <p class="muted">Despliega el stack para elegir sus servicios.</p>
+        }
+      </fieldset>
       <app-field
         label="Variables de entorno"
         hint="Se añaden al .env del repositorio y tienen prioridad. Se guardan solo en el NAS."
@@ -64,6 +92,7 @@ import { filled } from '../shared/validators';
 })
 export class StackSettings {
   readonly stack = input.required<Stack>();
+  readonly containers = input.required<Container[]>();
 
   private readonly api = inject(Api);
   private readonly toaster = inject(Toaster);
@@ -72,15 +101,40 @@ export class StackSettings {
   private readonly model = linkedSignal({
     source: computed(() => this.stack().name), // sin computed, contaría cualquier cambio de stack
     computation: () => {
-      const { env, tagVar, autoDeploy, autoRollback } = untracked(this.stack);
-      return { env, tagVar, autoDeploy, autoRollback };
+      const { env, tagVar, autoDeploy, autoRollback, rolling } = untracked(this.stack);
+      return { env, tagVar, autoDeploy, autoRollback, rolling };
     },
   });
   protected readonly sending = submission(async () => {
     await this.api.put(`/api/stacks/${this.stack().name}`, this.model());
-    this.toaster.show('Guardado. Las variables se aplican en el próximo despliegue.');
+    this.toaster.show(
+      'Guardado. Las variables y los servicios sin corte se aplican en el próximo despliegue.',
+    );
   });
   protected readonly form = form(this.model, (stack) => filled(stack.tagVar), this.sending);
+
+  /** Los que tienen contenedores y los ya elegidos, aunque no los tengan. */
+  protected readonly services = computed(() => {
+    const labels = new Map(this.containers().map((c) => [c.service, c.rolling]));
+    const chosen = this.model().rolling;
+    return [...new Set([...labels.keys(), ...chosen])].sort().map((name) => {
+      const label = labels.get(name);
+      return {
+        name,
+        rolling: label ? label === 'true' : chosen.includes(name),
+        fixed: !!label,
+        missing: label === undefined,
+      };
+    });
+  });
+
+  protected toggleRolling(service: string, event: Event): void {
+    const { checked } = event.target as HTMLInputElement;
+    this.model.update((m) => ({
+      ...m,
+      rolling: [...m.rolling.filter((x) => x !== service), ...(checked ? [service] : [])],
+    }));
+  }
 
   protected example(): string {
     return `curl -fsS -X POST https://<host-de-webhooks>/hooks/stack/${this.stack().name} \\

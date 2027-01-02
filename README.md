@@ -123,7 +123,9 @@ Hazlo solo si bajo esa ruta no hay también datos. Cuando cambia un fichero mont
 
 ### Actualizar sin corte
 
-Por defecto, Compose detiene el contenedor antiguo antes de arrancar el nuevo. Para que el antiguo siga en marcha hasta que el nuevo responda, añade una etiqueta al servicio:
+Por defecto, Compose detiene el contenedor antiguo antes de arrancar el nuevo. Para que el antiguo siga en marcha hasta que el nuevo responda, marca el servicio en **Actualizar sin corte**, en la configuración del stack. Salen los servicios que ya tienen contenedores, y se aplica desde el siguiente despliegue.
+
+Si prefieres guardarlo en Git, añade una etiqueta al servicio. Tiene prioridad sobre lo que marques en la web: con `"true"` se actualiza siempre sin corte y con `"false"`, nunca.
 
 ```yaml
 services:
@@ -136,7 +138,7 @@ services:
       interval: 5s
 ```
 
-Muelle arranca el contenedor nuevo junto al antiguo, espera a que supere su healthcheck y siga así 5 segundos, y entonces detiene el antiguo. Si no lo supera en 3 minutos, retira el nuevo, copia sus logs en el registro y el despliegue falla con el antiguo en marcha. Lo que no cambia no se toca, y la vuelta atrás funciona igual.
+Muelle arranca el contenedor nuevo junto al antiguo, espera a que supere su healthcheck y siga así 5 segundos, y entonces detiene el antiguo. Si no lo supera en 3 minutos, retira el nuevo, copia sus logs en el registro y el despliegue falla con el antiguo en marcha. Lo que no cambia no se toca, y la vuelta atrás funciona igual; si el compose al que se vuelve no admite dos copias de un servicio marcado en la web, ese se actualiza con corte.
 
 El servicio necesita:
 
@@ -299,7 +301,7 @@ Con `MUELLE_BIND=127.0.0.1` en `.env`, el puerto 8085 deja de estar abierto en l
 - La vuelta atrás recupera compose e imágenes, no los datos: una migración de base de datos no se deshace. Usa las variables de Muelle actuales, no las de entonces.
 - Si falla la descarga de las imágenes por un corte del registro, se intenta hasta tres veces. Si la imagen no existe, falta permiso o se alcanza el límite de descargas, falla a la primera.
 - Un despliegue que falla no se reintenta solo: espera a otro cambio en la carpeta del stack o a que lo lances a mano. Los [avisos](#avisos) lo dicen.
-- Si un despliegue falla no se vuelve atrás solo, salvo que lo [actives en el stack](#volver-atrás-si-falla). Los servicios con [`muelle.rolling`](#actualizar-sin-corte) conservan siempre la versión anterior si la nueva no responde.
+- Si un despliegue falla no se vuelve atrás solo, salvo que lo [actives en el stack](#volver-atrás-si-falla). Los servicios que se [actualizan sin corte](#actualizar-sin-corte) conservan siempre la versión anterior si la nueva no responde.
 - Muelle no se despliega a sí mismo. Para actualizarlo: `sudo docker compose pull && sudo docker compose up -d`.
 
 ## Configuración

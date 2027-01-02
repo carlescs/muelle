@@ -8,8 +8,9 @@ namespace Muelle.Docker;
 public sealed class ComposeConfig
 {
     /// <summary>
-    /// La etiqueta con la que un servicio pide que se le sustituya sin corte. Hay que pedirlo: durante
-    /// unos segundos hay dos copias, y una base de datos no lo soporta.
+    /// La etiqueta con la que un servicio pide que se le sustituya sin corte. También se puede pedir en la
+    /// web, con Choose. Hay que pedirlo: durante unos segundos hay dos copias, y una base de datos no lo
+    /// soporta.
     /// </summary>
     internal const string RollingLabel = "muelle.rolling";
 
@@ -36,6 +37,12 @@ public sealed class ComposeConfig
         public List<Port> Ports { get; set => field = value ?? []; } = [];
         public int? Scale { get; set; }
         public DeployInfo? Deploy { get; set; }
+
+        /// <summary>Lo ha elegido Choose.</summary>
+        internal bool Chosen { get; set; }
+
+        /// <summary>Se le sustituye sin corte.</summary>
+        internal bool Rolls => Chosen || Labels.GetValueOrDefault(RollingLabel) == "true";
     }
 
     public sealed record Volume(string? Type, string? Source);
@@ -77,7 +84,7 @@ public sealed class ComposeConfig
         {
             if (!seen.Add(name) || !Services.TryGetValue(name, out var s)) return;
             foreach (var d in s.DependsOn.Keys.Order(StringComparer.Ordinal)) Visit(d);
-            if (s.Labels.GetValueOrDefault(RollingLabel) == "true") rolling.Add(name);
+            if (s.Rolls) rolling.Add(name);
         }
     }
 
@@ -135,7 +142,22 @@ public sealed class ComposeConfig
         foreach (var (name, s) in Services.OrderBy(x => x.Key, StringComparer.Ordinal)) CheckRolling(name, s);
     }
 
-    /// <summary>Rechaza lo que impide tener dos contenedores del mismo servicio a la vez.</summary>
+    /// <summary>
+    /// Sustituye sin corte también los servicios indicados, salvo los que ya lo deciden con su etiqueta y
+    /// los que no están en el compose. Devuelve por qué no pueden los que no admiten dos contenedores.
+    /// </summary>
+    public List<string> Choose(IEnumerable<string> services)
+    {
+        var problems = new List<string>();
+        foreach (var name in services)
+        {
+            if (!Services.TryGetValue(name, out var s) || s.Labels.GetValueOrDefault(RollingLabel, "") != "") continue;
+            if (Conflict(s) is { } why) problems.Add($"el servicio {name} no se puede actualizar sin corte: {why}");
+            else s.Chosen = true;
+        }
+        return problems;
+    }
+
     private static void CheckRolling(string name, Service s)
     {
         switch (s.Labels.GetValueOrDefault(RollingLabel, ""))
@@ -144,9 +166,15 @@ public sealed class ComposeConfig
             case "true": break;
             case var v: throw new Failure($"el servicio {name} tiene {RollingLabel}=\"{v}\"; solo vale true o false");
         }
-        if (!string.IsNullOrEmpty(s.ContainerName))
-            throw new Failure($"el servicio {name} usa {RollingLabel} y «container_name»: no puede haber dos contenedores con el mismo nombre");
+        if (Conflict(s) is { } why) throw new Failure($"el servicio {name} no se puede actualizar sin corte: {why}");
+    }
+
+    /// <summary>Lo que impide tener dos contenedores del mismo servicio a la vez, o null.</summary>
+    private static string? Conflict(Service s)
+    {
+        if (!string.IsNullOrEmpty(s.ContainerName)) return "tiene «container_name», y no puede haber dos contenedores con el mismo nombre";
         if (s.Ports.Find(p => p.Published is not (null or "" or "0") && !p.Published.Contains('-')) is { } port)
-            throw new Failure($"el servicio {name} usa {RollingLabel} y publica el puerto fijo {port.Published}: dos contenedores no pueden compartirlo. Usa un proxy");
+            return $"publica el puerto fijo {port.Published}, y dos contenedores no pueden compartirlo. Usa un proxy";
+        return null;
     }
 }

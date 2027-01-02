@@ -88,11 +88,16 @@ export interface Stack {
   tagVar: string;
   autoDeploy: boolean;
   autoRollback: boolean;
+  /** Servicios que se actualizan sin corte. */
+  rolling: string[];
   hookSecret: string;
 }
 
 export interface Container {
   name: string;
+  service: string;
+  /** Su etiqueta muelle.rolling. Vacía si no la tiene. */
+  rolling: '' | 'true' | 'false';
   image: string;
   state: string;
   health: string;

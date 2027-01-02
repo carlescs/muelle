@@ -66,13 +66,14 @@ public sealed partial class StateStore
                         Id = r.GetString(0), Url = r.GetString(1), Branch = r.GetString(2), Token = Open(r.GetString(3), "repos.token " + r.GetString(0)),
                         HookSecret = Open(r.GetString(4), "repos.hook_secret " + r.GetString(0)), Head = r.GetString(5), LastCheck = r.Time(6) ?? default, LastError = r.GetString(7),
                     }, ct);
-                st.Stacks = await c.QueryAsync("SELECT name, repo_id, file, env, tag_var, auto_deploy, hook_secret, head_tree, announced, auto_rollback FROM stacks ORDER BY name",
+                st.Stacks = await c.QueryAsync("SELECT name, repo_id, file, env, tag_var, auto_deploy, hook_secret, head_tree, announced, auto_rollback, rolling FROM stacks ORDER BY name",
                     r => new Stack
                     {
                         Name = r.GetString(0), RepoId = r.GetString(1), File = r.GetString(2), Env = Open(r.GetString(3), "stacks.env " + r.GetString(0)),
                         TagVar = r.GetString(4), AutoDeploy = r.GetBoolean(5),
                         HookSecret = Open(r.GetString(6), "stacks.hook_secret " + r.GetString(0)), HeadTree = r.GetString(7),
                         Announced = r.GetString(8), AutoRollback = r.GetBoolean(9),
+                        Rolling = [.. r.GetFieldValue<string[]>(10)],
                     }, ct);
                 st.Deployments = await c.QueryAsync("""
                     SELECT id, stack, status, trigger, username, commit_sha, message, tree, tag, rollback_of, images::text, error,
@@ -205,13 +206,13 @@ public sealed partial class StateStore
     private static void Put(NpgsqlBatch batch, SecretBox box, Stack x)
     {
         batch.Add("""
-            INSERT INTO stacks (name, repo_id, file, env, tag_var, auto_deploy, hook_secret, head_tree, announced, auto_rollback)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            INSERT INTO stacks (name, repo_id, file, env, tag_var, auto_deploy, hook_secret, head_tree, announced, auto_rollback, rolling)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
             ON CONFLICT (name) DO UPDATE SET repo_id = excluded.repo_id, file = excluded.file, env = excluded.env,
             tag_var = excluded.tag_var, auto_deploy = excluded.auto_deploy, hook_secret = excluded.hook_secret, head_tree = excluded.head_tree,
-            announced = excluded.announced, auto_rollback = excluded.auto_rollback
+            announced = excluded.announced, auto_rollback = excluded.auto_rollback, rolling = excluded.rolling
             """, x.Name, x.RepoId, x.File, box.Seal(Text(x.Env), "stacks.env " + x.Name), x.TagVar, x.AutoDeploy,
-            box.Seal(x.HookSecret, "stacks.hook_secret " + x.Name), x.HeadTree, x.Announced, x.AutoRollback);
+            box.Seal(x.HookSecret, "stacks.hook_secret " + x.Name), x.HeadTree, x.Announced, x.AutoRollback, x.Rolling.ToArray());
     }
 
     private static void Put(NpgsqlBatch batch, SecretBox box, Deployment d)

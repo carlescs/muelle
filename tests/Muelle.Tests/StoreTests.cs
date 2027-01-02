@@ -34,6 +34,8 @@ public class StoreTests : Test
         await f.Store.UpdateAsync(s => (s.Stacks[0].AutoDeploy, s.Stacks[0].AutoRollback) = (false, true));
         var x = f.Store.Snapshot().Stacks[0];
         Assert.Equal(("NUEVA", false, true), (x.TagVar, x.AutoDeploy, x.AutoRollback));
+        await f.Store.UpdateAsync(s => s.Stacks[0].Rolling = ["app", "web"]);
+        Assert.Equal(["app", "web"], (await StateStore.OpenAsync(f.Store.Dir, f.Db, Ct)).Snapshot().Stacks[0].Rolling);
         await f.Store.UpdateAsync(s => s.Stacks = []);
         Assert.Equal([0L], await f.Db.QueryAsync("SELECT count(*) FROM deployments", r => r.GetInt64(0), Ct));
     }
