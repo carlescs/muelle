@@ -118,15 +118,17 @@ export class StackSettings {
     const labels = new Map(this.containers().map((c) => [c.service, c.rolling]));
     const chosen = this.model().rolling;
     const names = [...new Set([...labels.keys(), ...chosen])];
-    return names.sort((a, b) => a.localeCompare(b)).map((name) => {
-      const label = labels.get(name);
-      return {
-        name,
-        rolling: label ? label === 'true' : chosen.includes(name),
-        fixed: !!label,
-        missing: label === undefined,
-      };
-    });
+    return names
+      .sort((a, b) => a.localeCompare(b))
+      .map((name) => {
+        const label = labels.get(name);
+        return {
+          name,
+          rolling: label ? label === 'true' : chosen.includes(name),
+          fixed: !!label,
+          missing: label === undefined,
+        };
+      });
   });
 
   protected toggleRolling(service: string, event: Event): void {
