@@ -17,10 +17,7 @@ public sealed partial class UpdateChecker
 {
     private readonly SemaphoreSlim proposing = new(1); // dos a la vez abrirían dos pull requests iguales
 
-    [GeneratedRegex("""^([ \t]*image:[ \t]+)(["']?)([^\s"'#]+)\2(?=[ \t\r]*$|[ \t]+#)""", RegexOptions.Multiline)]
-    private static partial Regex ImageLine { get; }
-
-    /// <summary>El tag y el digest los da un registro ajeno y acaban en el compose.</summary>
+    /// <summary>El tag y el digest los da un registro ajeno y acaban en el compose o en su .env.</summary>
     [GeneratedRegex(@"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}(?:@sha256:[0-9a-f]{64})?\z")]
     private static partial Regex ValidVersion { get; }
 
@@ -28,8 +25,8 @@ public sealed partial class UpdateChecker
     public static bool CanPropose(Repo? repo) => repo is { Token: not "" } && GitHubRepo.IsMatch(repo.Url);
 
     /// <summary>
-    /// Abre un pull request que pone el tag más nuevo en el compose del stack, en todos los servicios que
-    /// usan la misma imagen. Si ya hay uno abierto, devuelve ese.
+    /// Abre un pull request que pone el tag más nuevo en el compose del stack, o en su .env si sale de una
+    /// variable, en todos los servicios que usan la misma imagen. Si ya hay uno abierto, devuelve ese.
     /// </summary>
     public async Task<PullRequest> ProposeAsync(string stack, string service, CancellationToken ct)
     {
@@ -47,7 +44,7 @@ public sealed partial class UpdateChecker
             try
             {
                 var gitHub = new GitHubRepository(GitHubApi, GitHubRepo.Match(repo!.Url).Groups[1].Value, repo.Token);
-                return await ProposeAsync(gitHub, repo.Branch, x, update, limit.Token);
+                return await ProposeAsync(gitHub, repo.Branch, x, st.LastSuccess(stack)?.Tag ?? "", update, limit.Token);
             }
             finally
             {
@@ -68,7 +65,7 @@ public sealed partial class UpdateChecker
         }
     }
 
-    private async Task<PullRequest> ProposeAsync(GitHubRepository gitHub, string target, Stack x, ServiceUpdate update, CancellationToken ct)
+    private async Task<PullRequest> ProposeAsync(GitHubRepository gitHub, string target, Stack x, string tag, ServiceUpdate update, CancellationToken ct)
     {
         var name = ImageRef.Parse(update.Image);
         var shortName = name.Name.StartsWith("library/", StringComparison.Ordinal) ? name.Name["library/".Length..] : name.Name;
@@ -80,28 +77,30 @@ public sealed partial class UpdateChecker
         if (!ValidVersion.IsMatch(version)) throw new Failure("el registro devuelve un tag no válido");
 
         var head = await gitHub.HeadAsync(target, ct);
-        var file = await gitHub.ReadAsync(head, x.File, ct);
-        var text = ReplaceImage(file.Text, x.File, update, version);
+        var tree = await gitHub.TreeAsync(head, ct);
+        var file = await gitHub.ReadAsync(tree, x.File, ct) ?? throw UserError.Invalid($"{x.File} ya no está en el repositorio");
+        var envFile = ImageChange.EnvFile(x.File);
+        var env = ImageChange.NeedsEnv(file.Text) ? await gitHub.ReadAsync(tree, envFile, ct) : null; // puede no existir
+        var change = ImageChange.Create(file.Text, env?.Text ?? "", x, tag, update, version);
+
+        var files = new List<NewTreeEntry>();
+        if (change.Compose != file.Text) files.Add(new(x.File, file.Mode, "blob", change.Compose));
+        if (env != null && change.Env != env.Text) files.Add(new(envFile, env.Mode, "blob", change.Env));
+        if (change.Compose == file.Text)
+        {
+            // Otra imagen con la misma variable necesita este mismo cambio: que encuentre su pull request.
+            branch = $"muelle/{x.Name}/{string.Join('-', change.Variables)}-{update.NewerTag}";
+            if (await gitHub.OpenAsync(branch, target, ct) is { } same) return same;
+        }
         var title = $"chore: actualiza {shortName} de {name.Tag} a {update.NewerTag}";
-        var commit = await gitHub.CommitAsync(head, file, x.File, text, title, ct);
+        var commit = await gitHub.CommitAsync(head, tree, files, title, ct);
 
         var services = Result(x.Name)!.Services.Where(s => s.Image == update.Image).Select(s => $"`{s.Service}`");
-        var body = $"Cambia el tag de `{shortName}` de `{name.Tag}` a `{update.NewerTag}` en `{x.File}`.\n\nStack `{x.Name}`, servicios: {string.Join(", ", services)}.\n";
+        var body = $"Cambia el tag de `{shortName}` de `{name.Tag}` a `{update.NewerTag}` en {string.Join(" y ", files.Select(f => $"`{f.Path}`"))}.\n\nStack `{x.Name}`, servicios: {string.Join(", ", services)}.\n";
+        if (change.Variables.Count > 0) body += $"\nVariables cambiadas: {string.Join(", ", change.Variables.Select(v => $"`{v}`"))}.\n";
+        if (change.Others.Count > 0) body += $"\n**También cambian de versión**, porque usan lo mismo: {string.Join(", ", change.Others.Select(o => $"`{o}`"))}.\n";
         if (GitHubRepo.Match(update.Source) is { Success: true } m) body += $"\nNotas de versión: https://github.com/{m.Groups[1].Value}/releases\n";
         return await gitHub.OpenAsync(branch, target, head, commit, title, body + "\nCreado desde Muelle.", ct);
-    }
-
-    /// <summary>Cambia la versión en las líneas `image:` que ponen justo lo que está en marcha. El resto no se toca.</summary>
-    internal static string ReplaceImage(string compose, string file, ServiceUpdate update, string version)
-    {
-        var image = update.Image.Split('@')[0];
-        var wanted = image[..image.LastIndexOf(':')] + ":" + version;
-        var changed = ImageLine.Replace(compose, m => m.Groups[3].Value == update.Image ? $"{m.Groups[1]}{m.Groups[2]}{wanted}{m.Groups[2]}" : m.Value);
-        if (changed != compose) return changed;
-        var name = ImageRef.Parse(wanted);
-        if (ImageLine.Matches(compose).Select(m => ImageRef.Parse(m.Groups[3].Value)).Any(r => (r.Host, r.Name, r.Tag) == (name.Host, name.Name, name.Tag)))
-            throw UserError.Invalid($"En Git ya está la versión {name.Tag}: despliega el stack para instalarla");
-        throw UserError.Invalid($"{file} no contiene «image: {update.Image}» tal cual, quizá porque usa una variable. Cambia el tag a mano.");
     }
 
     /// <summary>
@@ -110,7 +109,7 @@ public sealed partial class UpdateChecker
     /// </summary>
     private sealed class GitHubRepository(string api, string name, string token)
     {
-        public sealed record Content(string Text, string Mode, string BaseTree);
+        public sealed record Content(string Text, string Mode);
 
         /// <summary>El pull request abierto desde branch, si lo hay.</summary>
         public async Task<PullRequest?> OpenAsync(string branch, string target, CancellationToken ct)
@@ -124,18 +123,23 @@ public sealed partial class UpdateChecker
         public async Task<string> HeadAsync(string branch, CancellationToken ct) =>
             (await GetAsync("git/ref/heads/" + EscapePath(branch), GitHubJson.Default.Reference, ct)).Object.Sha;
 
-        public async Task<Content> ReadAsync(string commit, string file, CancellationToken ct)
+        public async Task<Tree> TreeAsync(string commit, CancellationToken ct)
         {
             // El árbol se pide por su hash: con el del commit, GitHub devuelve ese mismo y no el del árbol.
             var root = (await GetAsync("git/commits/" + commit, GitHubJson.Default.Commit, ct)).Tree.Sha;
-            var tree = await GetAsync($"git/trees/{root}?recursive=1", GitHubJson.Default.Tree, ct);
-            var entry = tree.Entries.Find(e => e.Path == file) ?? throw UserError.Invalid($"{file} ya no está en el repositorio");
+            return await GetAsync($"git/trees/{root}?recursive=1", GitHubJson.Default.Tree, ct);
+        }
+
+        /// <summary>Lee un fichero, o devuelve null si no está.</summary>
+        public async Task<Content?> ReadAsync(Tree tree, string file, CancellationToken ct)
+        {
+            if (tree.Entries.Find(e => e.Path == file) is not { } entry) return null;
             if (!entry.Mode.StartsWith("100", StringComparison.Ordinal)) throw UserError.Invalid($"{file} es un enlace simbólico: cambia el tag a mano");
             var blob = await GetAsync("git/blobs/" + entry.Sha, GitHubJson.Default.Blob, ct);
             try
             {
                 var text = new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(Convert.FromBase64String(blob.Content));
-                return new(text, entry.Mode, root);
+                return new(text, entry.Mode);
             }
             catch (Exception e) when (e is FormatException or DecoderFallbackException)
             {
@@ -143,10 +147,10 @@ public sealed partial class UpdateChecker
             }
         }
 
-        /// <summary>Crea un commit que cambia un fichero. No lo ve nadie hasta que una rama apunta a él.</summary>
-        public async Task<string> CommitAsync(string parent, Content before, string file, string text, string message, CancellationToken ct)
+        /// <summary>Crea un commit que cambia unos ficheros. No lo ve nadie hasta que una rama apunta a él.</summary>
+        public async Task<string> CommitAsync(string parent, Tree before, List<NewTreeEntry> files, string message, CancellationToken ct)
         {
-            var tree = await PostAsync("git/trees", new(before.BaseTree, [new(file, before.Mode, "blob", text)]), GitHubJson.Default.NewTree, GitHubJson.Default.Tree, ct);
+            var tree = await PostAsync("git/trees", new(before.Sha, files), GitHubJson.Default.NewTree, GitHubJson.Default.Tree, ct);
             return (await PostAsync("git/commits", new(message, tree.Sha, [parent]), GitHubJson.Default.NewCommit, GitHubJson.Default.GitObject, ct)).Sha;
         }
 

@@ -200,7 +200,7 @@ No se comprueban las imágenes construidas en el NAS ni las que quedan fijadas p
 
 **Actualizaciones** reúne las imágenes nuevas de todos los stacks. **Buscar actualizaciones** los comprueba uno a uno. Marca las imágenes que quieras, el stack entero o todas, y pulsa **Actualizar**: cada stack se actualiza en un solo despliegue, de uno en uno, y tiene su pestaña con el estado y el registro. Las pestañas siguen ahí al cambiar de página, pero no al recargarla; los registros quedan en la página de cada stack.
 
-Las imágenes que necesitan un cambio en Git, porque hay un tag más nuevo o el compose fija el digest, salen en la lista pero no se pueden marcar.
+Las imágenes que necesitan un cambio en Git, porque hay un tag más nuevo o el compose fija el digest, salen en la lista pero no se pueden marcar. Con el filtro de arriba se ven solo las **Directas**, que se instalan con un botón, o solo las que **Necesitan PR**. Una imagen puede ser de las dos.
 
 ### Novedades
 
@@ -218,8 +218,9 @@ Si no se sabe qué versión está en marcha, se enseñan las cinco últimas. Git
 Si el repositorio está en GitHub y tiene token, **Crear PR** propone el cambio de tag por ti. Al fusionarlo, el stack se despliega como con cualquier otro cambio en Git. Muelle nunca escribe en la rama que despliega: crea otra, `muelle/<stack>/<imagen>-<tag>`.
 
 - **Permisos.** El token *fine-grained* necesita *Contents* y *Pull requests* de lectura y escritura, solo en ese repositorio. Cámbialo en **Ajustes › Repositorios**.
-- **Qué cambia.** Solo el fichero compose del stack, en todos los servicios que usan esa misma imagen. Si el compose fija el digest, pone el de la versión nueva.
-- **Qué no puede cambiar.** Un tag que sale de una variable (`image: app:${VERSION}`) o de otro fichero (`include`, `extends`). Muelle lo dice y no crea nada.
+- **Qué cambia.** El fichero compose del stack, en todos los servicios que usan esa misma imagen. Si el compose fija el digest, pone el de la versión nueva.
+- **Versiones en el `.env`.** Si el tag sale de una variable (`image: app:${VERSION}`) que está en el `.env` del repositorio, junto al compose, cambia ahí su valor. Si otras imágenes usan la misma variable también cambian de versión: el PR dice cuáles.
+- **Qué no puede cambiar.** Un tag que sale de otro fichero (`include`, `extends`), del valor por defecto de una variable (`${VERSION:-1.0}`), de las variables de entorno del stack en Muelle, que no están en Git, o del tag que envía CI. Muelle lo dice y no crea nada.
 - Si el PR ya está abierto, enseña ese en vez de crear otro. Los de versiones anteriores que sigan abiertos los cierras tú.
 
 ## Avisos

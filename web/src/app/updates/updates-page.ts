@@ -3,16 +3,22 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Api, messageOf } from '../core/api';
 import { Live, lastValue } from '../core/live';
-import { Deployment, PullRequest, StackSummary, State } from '../core/models';
+import { Deployment, PullRequest, ServiceUpdate, StackSummary, State } from '../core/models';
 import { Session } from '../core/session';
 import { Toaster } from '../core/toaster';
 import { Action } from '../shared/action';
 import { AgoPipe } from '../shared/ago';
 import { Deployer, isActive, isUpdating } from '../shared/deployments';
 import { UpdateRow } from '../shared/update-row';
-import { installable, updateCount } from '../shared/updates';
+import { installable, needsChange, updateCount } from '../shared/updates';
 import { UpdateLogs } from './update-logs';
 import { UpdateRuns } from './update-runs';
+
+const filters = [
+  { id: 'all', name: 'Todas', has: () => true },
+  { id: 'direct', name: 'Directas', has: installable },
+  { id: 'git', name: 'Necesitan PR', has: needsChange },
+] as const;
 
 const keyOf = (stack: string, service: string): string => `${stack}/${service}`;
 
@@ -50,6 +56,15 @@ const keyOf = (stack: string, service: string): string => `${stack}/${service}`;
         />
       } @else if (launched.error(); as error) {
         <div class="notice bad">No se pueden enseñar los registros: {{ error.message }}</div>
+      }
+      @if (pending().length) {
+        <div class="filters" role="group" aria-label="Filtrar actualizaciones">
+          @for (f of filters; track f.id) {
+            <button type="button" [attr.aria-pressed]="filter() === f" (click)="filter.set(f)">
+              {{ f.name }} <span class="muted">{{ count(f.has) }}</span>
+            </button>
+          }
+        </div>
       }
       @if (stacks().length) {
         <div class="list">
@@ -111,7 +126,16 @@ const keyOf = (stack: string, service: string): string => `${stack}/${service}`;
         </div>
       } @else {
         <div class="list empty">
-          @if (!s.stacks.length) {
+          @if (pending().length) {
+            <h2>Ninguna con este filtro</h2>
+            <p class="muted">
+              {{
+                filter().id === 'git'
+                  ? 'No hay imágenes que necesiten un cambio en Git.'
+                  : 'Todas necesitan un cambio en Git.'
+              }}
+            </p>
+          } @else if (!s.stacks.length) {
             <h2>Todavía no hay stacks</h2>
             <p class="muted">Aquí saldrán sus imágenes nuevas.</p>
             <a class="button" routerLink="/">Ir a los stacks</a>
@@ -182,10 +206,20 @@ export class UpdatesPage {
     );
   });
 
-  protected readonly stacks = computed(
+  protected readonly filters = filters;
+  protected readonly filter = signal<(typeof filters)[number]>(filters[0]);
+  /** Los stacks con imágenes nuevas. */
+  protected readonly pending = computed(
     () => this.shown()?.stacks.filter((s) => s.updates.length) ?? [],
   );
-  /** Lo que se puede marcar en este momento. */
+  /** Los mismos, solo con las imágenes que pasan el filtro. */
+  protected readonly stacks = computed(() => {
+    const { has } = this.filter();
+    return this.pending()
+      .map((s) => ({ ...s, updates: s.updates.filter(has) }))
+      .filter((s) => s.updates.length);
+  });
+  /** Lo que se puede marcar en este momento: lo que oculta el filtro, no. */
   protected readonly all = computed(() => this.stacks().flatMap((s) => this.selectable(s)));
   protected readonly marked = signal(this.empty);
   /** Lo marcado, sin lo que ya no se puede instalar. */
@@ -234,6 +268,10 @@ export class UpdatesPage {
   protected updating(stack: StackSummary, service: string): boolean {
     const own = this.deployments().filter((d) => d.stack === stack.name);
     return [stack.last, ...own].some((d) => isUpdating(d, service));
+  }
+
+  protected count(has: (u: ServiceUpdate) => boolean): number {
+    return this.pending().reduce((n, s) => n + s.updates.filter(has).length, 0);
   }
 
   protected selectable(stack: StackSummary): string[] {
