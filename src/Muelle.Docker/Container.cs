@@ -20,6 +20,8 @@ public sealed record Container
     /// <summary>Las del compose y las de la imagen, juntas.</summary>
     [JsonIgnore]
     public Dictionary<string, string> Labels { get; init; } = [];
+    /// <summary>Lo que dice su etiqueta muelle.rolling; vacío si no la tiene y se decide en la web.</summary>
+    public string Rolling => Labels.GetValueOrDefault(ComposeConfig.RollingLabel, "");
     /// <summary>Hash de lo que alguien puede cambiar en él. Recrearlo igual no lo cambia.</summary>
     [JsonIgnore]
     public string Settings { get; init; } = "";
@@ -52,7 +54,7 @@ public sealed record Container
     internal string? ServingProblem() => this switch
     {
         { State: "exited" } => $"{Name} terminó con código {ExitCode}",
-        { State: "running", Health: "" } => $"{Name} no tiene healthcheck, y {ComposeConfig.RollingLabel} lo necesita para saber cuándo responde",
+        { State: "running", Health: "" } => $"{Name} no tiene healthcheck, y actualizar sin corte lo necesita para saber cuándo responde",
         _ => Problem(),
     };
 }
