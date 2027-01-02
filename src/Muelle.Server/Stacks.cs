@@ -71,7 +71,7 @@ public sealed partial class HttpServer
             foreach (var x in input.Stacks)
             {
                 if (!ValidName.IsMatch(x.Name)) throw UserError.Invalid($"Nombre no válido: {x.Name}. Usa minúsculas, números, guiones y guiones bajos.");
-                if (x.Name == "muelle") throw UserError.Invalid("Muelle no puede desplegarse a sí mismo: se detendría a mitad");
+                if (x.Name == "muelle") throw UserError.Invalid("Muelle no puede ser un stack: se detendría a mitad del despliegue. Actualízalo en Ajustes › Muelle");
                 if (st.Stack(x.Name) != null) throw UserError.Invalid("Ya hay un stack llamado " + x.Name);
                 st.Stacks.Add(new()
                 {

@@ -27,7 +27,7 @@ cd web && npm test && npm run format                  # pruebas (Vitest) y forma
 
 ## Arquitectura
 
-Un proyecto por capa en `src/`, con las dependencias en un solo sentido: `Server` → `Deploy` → `Store`, `Git`, `Docker` → `Model`. `src/Muelle/App.cs` lo conecta todo y lanza la cola (`DeployEngine.WorkAsync`), el sondeo de Git (`PollAsync`), la vigilancia de contenedores (`WatchContainersAsync`), los avisos (`Notifier.RunAsync`) y dos servidores HTTP: la interfaz en 8080 y los webhooks en 8081, separados para poder publicar solo los segundos.
+Un proyecto por capa en `src/`, con las dependencias en un solo sentido: `Server` → `Deploy` → `Store`, `Git`, `Docker` → `Model`. `src/Muelle/App.cs` lo conecta todo y lanza la cola (`DeployEngine.WorkAsync`), el sondeo de Git (`PollAsync`), la vigilancia de contenedores (`WatchContainersAsync`), los avisos (`Notifier.RunAsync`), la actualización del propio Muelle (`SelfUpdater.RunAsync`) y dos servidores HTTP: la interfaz en 8080 y los webhooks en 8081, separados para poder publicar solo los segundos.
 
 **AOT.** No hay reflexión. Todo lo que se lee o escribe en JSON tiene que estar en un `JsonSerializerContext` (`ServerJson`, `DockerJson`…) y las rutas usan `RequestDelegate`, no lambdas con parámetros enlazados. Al lado del programa va `libsodium.so`, que usa Fido2 para Ed25519.
 
@@ -52,6 +52,12 @@ Un proyecto por capa en `src/`, con las dependencias en un solo sentido: `Server
 **Telemetría.** `Muelle.Telemetry` envía trazas, métricas y registro por OTLP según `State.Telemetry`; `TelemetryExporter.Refresh()` aplica los cambios sin reiniciar. El resto del código no depende de OpenTelemetry: usa `Tracing` y `Log`, de `Muelle.Common`. Todo lo que pasa por `Log.Print` y `Log.Warn` sale del equipo; lo que contenga un secreto va con `Log.PrintSecret`. No pongas en las trazas argumentos ni salida de programas. Las rutas que solo harían ruido llaman a `Tracing.Discard()`.
 
 **Pull requests.** `UpdateChecker.ProposeAsync` (`PullRequests.cs`) cambia el tag de una imagen con la API de GitHub y el token del repositorio, sin tocar la copia local ni la rama desplegada. Solo cambia las líneas `image:` iguales a la imagen en marcha o, si la sacan de una variable, su valor en el `.env` del repositorio (`ImageChange.cs`); ante la duda, falla y lo explica. No guarda nada: si el PR ya existe, lo encuentra por el nombre de la rama.
+
+**Actualización de Muelle.** `SelfUpdater` (`Muelle.Updates`) pausa los despliegues, descarga la imagen, copia las tablas (`StateStore.BackupAsync`) y arranca un contenedor auxiliar con la imagen antigua, que ejecuta `muelle replace` (`Replacement`): cambia el contenedor con Compose y, si no responde, vuelve atrás. El resultado lo recoge el Muelle que quede.
+- Se coordinan con `<datos>/self-update.json`, no con la base de datos: el auxiliar no tiene red. Desde `Replacing` hasta que termina solo escribe él. Lo leen versiones distintas de Muelle: no quites ni renombres campos ni fases.
+- Las tablas copiadas solo se recuperan en la fase `Reverting`; en cualquier otro caso se perdería lo hecho con la versión nueva.
+- Una tabla nueva se añade a `StateStore.Tables`. Las migraciones solo deben crear o cambiar tablas: la vuelta atrás no deshace tipos ni funciones.
+- La imagen antigua se etiqueta antes de descargar la nueva: con containerd, Docker borra la que se queda sin tag.
 
 **Avisos.** `Notifier` (`Muelle.Notifications`) no lo llama nadie al desplegar: observa `EventHub` y compara el estado guardado con lo que ya ha visto. La dirección de los avisos funciona como una contraseña: no la registres ni la pongas en las trazas (por eso `Sender` tiene `ActivityHeadersPropagator = null`). Los pendientes están solo en memoria; `Stack.Announced` guarda las imágenes nuevas ya avisadas.
 

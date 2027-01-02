@@ -23,15 +23,28 @@ public sealed partial class StateStore
     /// Aplica las migraciones pendientes, por orden de nombre y una sola vez. No edites una ya
     /// publicada: añade otra.
     /// </summary>
-    private Task MigrateAsync(CancellationToken ct) => db.TransactionAsync(async c =>
+    private Task MigrateAsync(bool restore, CancellationToken ct) => db.TransactionAsync(async c =>
     {
         var assembly = typeof(StateStore).Assembly;
         var files = assembly.GetManifestResourceNames().Where(n => n.EndsWith(".sql", StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToArray();
         await c.ExecAsync("SELECT pg_advisory_xact_lock(782364)", ct);
         await c.ExecAsync("CREATE TABLE IF NOT EXISTS schema_version (version integer NOT NULL)", ct);
         var version = (await c.QueryAsync("SELECT coalesce(max(version), 0) FROM schema_version", r => r.GetInt32(0), ct))[0];
-        if (version > files.Length) throw new Failure("la base de datos es de una versión de Muelle más nueva");
-        for (var i = version; i < files.Length; i++)
+        if (version > files.Length)
+        {
+            if (!restore || await BackupVersionAsync(c, ct) != files.Length) throw new Failure("la base de datos es de una versión de Muelle más nueva");
+            await DropForRestoreAsync(c, ct);
+            await ApplyAsync(c, assembly, files, 0, ct);
+            await FillFromBackupAsync(c, ct);
+            Log.Warn("recuperada la copia de la base de datos de antes de actualizar");
+            return;
+        }
+        await ApplyAsync(c, assembly, files, version, ct);
+    }, ct);
+
+    private static async Task ApplyAsync(NpgsqlConnection c, System.Reflection.Assembly assembly, string[] files, int from, CancellationToken ct)
+    {
+        for (var i = from; i < files.Length; i++)
         {
             using var sql = new StreamReader(assembly.GetManifestResourceStream(files[i])!);
             try
@@ -44,7 +57,7 @@ public sealed partial class StateStore
             }
             await c.ExecAsync("INSERT INTO schema_version VALUES ($1)", ct, i + 1);
         }
-    }, ct);
+    }
 
     /// <summary>Sustituye la copia en memoria por lo que hay en la base de datos. Sin box, no está cifrado.</summary>
     private async Task LoadAsync(SecretBox? box, CancellationToken ct)

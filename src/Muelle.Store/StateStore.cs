@@ -30,8 +30,11 @@ public sealed partial class StateStore
     /// <summary>La carpeta de datos.</summary>
     public string Dir { get; }
 
-    /// <summary>Prepara la base de datos y las carpetas de dir, y carga el estado.</summary>
-    public static async Task<StateStore> OpenAsync(string dir, Db db, CancellationToken ct)
+    /// <summary>
+    /// Prepara la base de datos y las carpetas de dir, y carga el estado. Con restore, si una versión más
+    /// nueva de Muelle cambió las tablas, recupera la copia que hizo BackupAsync antes de actualizar.
+    /// </summary>
+    public static async Task<StateStore> OpenAsync(string dir, Db db, CancellationToken ct, bool restore = false)
     {
         const UnixFileMode mine = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
         foreach (var d in (string[])["", "logs", "stacks", "repos", "check", "home"])
@@ -39,7 +42,7 @@ public sealed partial class StateStore
         var s = new StateStore(dir, db);
         try
         {
-            await s.MigrateAsync(ct);
+            await s.MigrateAsync(restore, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {

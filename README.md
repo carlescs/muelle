@@ -13,6 +13,7 @@ Despliega stacks de Docker Compose desde Git en un NAS Synology. Dos contenedore
 - **Avisos en el móvil.** Te [avisa](#avisos) si falla un despliegue o se cae un contenedor.
 - **Imágenes nuevas.** Avisa de las [actualizaciones](#actualizaciones-de-imágenes) y enseña sus notas de versión. En GitHub, [crea el pull request](#crear-el-pull-request) que cambia el tag.
 - **Cambios a mano.** Dice qué contenedores ya [no están como los desplegó](#cambios-hechos-fuera-de-muelle), y al desplegar los corrige.
+- **Se actualiza solo.** Un botón [cambia Muelle por su versión nueva](#actualizar-muelle) y vuelve a la anterior si no funciona.
 - **Simulación.** Enseña qué contenedores se crearían o recrearían, sin tocarlos.
 
 ## Instalar en el NAS
@@ -49,13 +50,35 @@ Los pasos 2 y 3 se pueden dejar para más tarde. Si no pones `MUELLE_PASSWORD`, 
 sudo docker logs muelle
 ```
 
+## Actualizar Muelle
+
+Cada 6 horas Muelle busca una imagen nueva de sí mismo. Un administrador la instala en **Ajustes › Muelle** con **Actualizar**; nunca lo hace solo. Muelle:
+
+1. espera a que termine el despliegue en curso y deja los demás en cola,
+2. descarga la imagen y copia sus tablas dentro de la misma base de datos,
+3. arranca un contenedor auxiliar, `muelle-relevo`, que sustituye el de Muelle con tu `compose.yaml` y desaparece al terminar.
+
+La web y los webhooks dejan de responder unos segundos; tus stacks siguen en marcha y la base de datos no se reinicia. Si la versión nueva no supera su healthcheck en 3 minutos, el auxiliar vuelve a la anterior, y esta recupera las tablas si la nueva las había cambiado. En ese caso se pierde lo que se guardara en Muelle durante la actualización. Un webhook que llegue durante el corte se pierde: los cambios de Git los recoge el sondeo, pero un tag enviado por CI hay que repetirlo.
+
+- **Con el tag `latest`**, el que trae `compose.yaml`, o uno como `1.4`. Si fijas una versión exacta en `MUELLE_VERSION`, Muelle avisa de la nueva, pero tienes que cambiarla tú y aplicarla a mano.
+- **El compose tiene que estar como cuando se creó el contenedor.** Si has cambiado la imagen, las variables, las carpetas o los puertos, falla sin tocar nada y dice qué ha cambiado: aplícalo antes a mano.
+- **Si la imagen es privada**, inicia sesión en [**Ajustes › Imágenes**](#imágenes-privadas): Muelle no usa la sesión que abriste por SSH.
+- **No cambia PostgreSQL**, solo Muelle.
+- La copia de las tablas solo sirve para volver atrás en ese momento y se borra al terminar. No sustituye a [tu copia de seguridad](#base-de-datos).
+
+Para hacerlo a mano, o si no se puede de la otra forma:
+
+```bash
+cd /volume1/docker/muelle/app && sudo docker compose pull && sudo docker compose up -d
+```
+
 ## Usuarios
 
 | Rol | Puede |
 | --- | --- |
 | Lector | Ver el estado y el historial |
 | Operador | Además, desplegar, volver atrás, simular y leer los registros de despliegue y los logs de los contenedores |
-| Administrador | Además, gestionar stacks, variables, secretos, repositorios, usuarios, avisos y telemetría |
+| Administrador | Además, gestionar stacks, variables, secretos, repositorios, usuarios, avisos y telemetría, y actualizar Muelle |
 
 Cada uno cambia su contraseña en su cuenta. Si pierdes la de un administrador, esto genera una nueva y retira sus llaves de acceso (cambia `admin` por su nombre de usuario):
 
@@ -91,7 +114,7 @@ La base de datos guarda cifrados (AES-256-GCM) los tokens de Git, las variables 
 
 - **De qué protege.** De quien consiga una copia de la base de datos, o acceso solo a ella. No de quien entre en el NAS o lea la carpeta `data/`: ahí está la clave, y los `.env` de los stacks tienen que estar sin cifrar para que Compose los lea.
 - **Las copias antiguas siguen sin cifrar.** Bórralas o cambia los tokens que contengan.
-- **No se puede volver a una versión anterior de Muelle** sin restaurar una copia de antes de actualizar. Haz una.
+- **No se puede volver a una versión anterior de Muelle** sin restaurar una copia de antes de actualizar, salvo cuando Muelle [vuelve solo](#actualizar-muelle) porque la nueva no funciona. Haz una.
 
 Si la clave falta o no es la de esa base de datos, Muelle no arranca. Recupera el fichero de una copia. Si se ha perdido, esto borra los secretos, y solo eso:
 
@@ -303,7 +326,7 @@ Con `MUELLE_BIND=127.0.0.1` en `.env`, el puerto 8085 deja de estar abierto en l
 - Si falla la descarga de las imágenes por un corte del registro, se intenta hasta tres veces. Si la imagen no existe, falta permiso o se alcanza el límite de descargas, falla a la primera.
 - Un despliegue que falla no se reintenta solo: espera a otro cambio en la carpeta del stack o a que lo lances a mano. Los [avisos](#avisos) lo dicen.
 - Si un despliegue falla no se vuelve atrás solo, salvo que lo [actives en el stack](#volver-atrás-si-falla). Los servicios que se [actualizan sin corte](#actualizar-sin-corte) conservan siempre la versión anterior si la nueva no responde.
-- Muelle no se despliega a sí mismo. Para actualizarlo: `sudo docker compose pull && sudo docker compose up -d`.
+- Muelle no puede ser uno de sus stacks. Se actualiza [desde Ajustes](#actualizar-muelle).
 
 ## Configuración
 
@@ -346,7 +369,7 @@ src/
   Muelle.Git/, Muelle.Docker/  clientes de los programas git y docker
   Muelle.Command/  entorno con el que se ejecutan
   Muelle.Registry/ consultas a los registros de imágenes
-  Muelle.Updates/  imágenes nuevas y notas de versión
+  Muelle.Updates/  imágenes nuevas, notas de versión y actualización del propio Muelle
   Muelle.Notifications/ avisos por ntfy o webhook
   Muelle.Telemetry/ envío a un colector de OpenTelemetry
   Muelle.Deploy/   cola, despliegue, vuelta atrás y vigilancia de Git

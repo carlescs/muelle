@@ -47,16 +47,18 @@ public sealed partial class DockerClient(string dir, Commands commands)
             "--filter", "label=com.docker.compose.oneoff=False")).Text);
         if (ids.Length == 0) return [];
         var res = await OutputAsync(ct, ["inspect", "--type", "container", .. ids]);
-        var list = DockerJson.Read(res.Output, DockerJson.Default.ListInspected, "docker inspect").ConvertAll(r => new Container
-        {
-            Id = r.Id, Name = r.Name.StartsWith('/') ? r.Name[1..] : r.Name, Image = r.Config.Image, State = r.State.Status,
-            Service = r.Config.Labels.GetValueOrDefault("com.docker.compose.service", ""), Health = r.State.Health?.Status ?? "",
-            ExitCode = r.State.ExitCode, Restarts = r.RestartCount, Started = r.State.StartedAt, ImageId = r.Image, Labels = r.Config.Labels,
-            Settings = r.Settings(), AlwaysOn = r.HostConfig.RestartPolicy.Name is "always" or "unless-stopped",
-        });
+        var list = DockerJson.Read(res.Output, DockerJson.Default.ListInspected, "docker inspect").ConvertAll(Describe);
         list.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
         return list;
     }
+
+    private static Container Describe(Inspected r) => new()
+    {
+        Id = r.Id, Name = r.Name.StartsWith('/') ? r.Name[1..] : r.Name, Image = r.Config.Image, State = r.State.Status,
+        Service = r.Config.Labels.GetValueOrDefault("com.docker.compose.service", ""), Health = r.State.Health?.Status ?? "",
+        ExitCode = r.State.ExitCode, Restarts = r.RestartCount, Started = r.State.StartedAt, ImageId = r.Image, Labels = r.Config.Labels,
+        Settings = r.Settings(), AlwaysOn = r.HostConfig.RestartPolicy.Name is "always" or "unless-stopped", Mounts = r.Mounts ?? [],
+    };
 
     /// <summary>
     /// Espera a que todo, o lo que elija pick, esté en marcha y siga así durante stable. `compose up --wait` no sirve: falla
@@ -258,13 +260,9 @@ public sealed partial class DockerClient(string dir, Commands commands)
     /// </summary>
     public async Task<string> MountWarningAsync(CancellationToken ct)
     {
-        if (!File.Exists("/.dockerenv")) return "";
-        var id = ContainerId(await File.ReadAllTextAsync("/proc/self/mountinfo", ct));
-        if (id == "") id = Environment.MachineName;
         try
         {
-            var res = await OutputAsync(ct, "inspect", "--type", "container", "--format", "{{json .Mounts}}", id);
-            if (DockerJson.Read(res.Output, DockerJson.Default.ListMount, "docker inspect").Exists(m => m.Destination == dir && m.Source == dir)) return "";
+            if (await OwnAsync(ct) is not { } own || own.Mounts.Exists(m => m.Destination == dir && m.Source == dir)) return "";
         }
         catch (Failure e)
         {

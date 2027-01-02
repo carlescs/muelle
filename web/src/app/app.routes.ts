@@ -3,6 +3,7 @@ import { AccountPage } from './account/account-page';
 import { NotificationsPage } from './notifications/notifications-page';
 import { RegistryPage } from './registry/registry-page';
 import { ReposPage } from './repos/repos-page';
+import { SelfUpdatePage } from './self-update/self-update-page';
 import { SetupRepoPage } from './setup/setup-repo-page';
 import { SetupStacksPage } from './setup/setup-stacks-page';
 import { StackPage } from './stack/stack-page';
@@ -27,6 +28,7 @@ export const routes: Routes = [
   { path: 'notifications', component: NotificationsPage },
   { path: 'telemetry', component: TelemetryPage },
   { path: 'registry', component: RegistryPage },
+  { path: 'muelle', component: SelfUpdatePage },
   { path: 'account', component: AccountPage },
   { path: 'setup/repo', component: SetupRepoPage },
   { path: 'setup/stacks/:id', component: SetupStacksPage },

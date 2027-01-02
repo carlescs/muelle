@@ -147,6 +147,12 @@ internal sealed record NotificationsView(bool Enabled, bool Ntfy, string Url, bo
 /// <summary>La sesión en el registro de GitHub, sin su token. Username está vacío si no se ha iniciado.</summary>
 internal sealed record RegistryView(string Username);
 
+/// <summary>La imagen de Muelle, por qué no se puede actualizar y la última actualización, con su registro.</summary>
+internal sealed record SelfUpdateView(ServiceUpdate? Found, string Problem, SelfUpdateRun? Run, string Log);
+
+/// <summary>Una actualización de Muelle. Busy indica que no ha terminado.</summary>
+internal sealed record SelfUpdateRun(string Phase, bool Busy, string User, string Error, DateTime Started, DateTime? Finished);
+
 internal sealed record StackView
 {
     public required string Name { get; init; }
@@ -201,6 +207,7 @@ internal sealed record StackDetail
 [JsonSerializable(typeof(NotificationsView))]
 [JsonSerializable(typeof(RegistryInput))]
 [JsonSerializable(typeof(RegistryView))]
+[JsonSerializable(typeof(SelfUpdateView))]
 [JsonSerializable(typeof(Done))]
 [JsonSerializable(typeof(Problem))]
 [JsonSerializable(typeof(Ignored))]

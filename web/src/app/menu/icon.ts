@@ -16,6 +16,7 @@ const PATHS = {
   notifications: 'M6 16v-6a6 6 0 0 1 12 0v6l2 2H4zM10 21h4',
   telemetry: 'M3 12h4l3-8 4 16 3-8h4',
   images: 'm12 3 8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9',
+  muelle: circle(12, 5, 2) + 'M12 7v14M8 11h8M4 13c0 5 3.5 8 8 8s8-3 8-8',
   logout: 'M9 4H5v16h4M15 8l4 4-4 4M19 12H9',
 };
 

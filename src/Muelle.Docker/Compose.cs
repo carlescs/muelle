@@ -5,17 +5,24 @@ using Muelle.Common;
 namespace Muelle.Docker;
 
 /// <summary>Las invocaciones de Compose sobre un stack ya extraído a disco. File es una ruta absoluta.</summary>
-public sealed record Compose(DockerClient Client, string Project, string File, Output Log)
+public sealed partial record Compose(DockerClient Client, string Project, string File, Output Log)
 {
     /// <summary>Un segundo fichero compose, opcional.</summary>
     public string? Override { get; init; }
+
+    /// <summary>La carpeta del proyecto. Si no se indica, la del fichero.</summary>
+    public string Directory { get; init; } = Path.GetDirectoryName(File)!;
+
+    /// <summary>Más ficheros compose, y ficheros con variables que sustituyen al .env de la carpeta.</summary>
+    public IReadOnlyList<string> Others { get; init; } = [];
+    public IReadOnlyList<string> EnvFiles { get; init; } = [];
 
     public Dictionary<string, string> Env { get; init; } = [];
 
     private string[] Args(params string[] args) =>
     [
-        "compose", "--ansi", "never", "--progress", "plain", "-p", Project, "--project-directory", Path.GetDirectoryName(File)!, "-f", File,
-        .. Override == null ? (string[])[] : ["-f", Override], .. args,
+        "compose", "--ansi", "never", "--progress", "plain", "-p", Project, "--project-directory", Directory, .. EnvFiles.SelectMany(x => (string[])["--env-file", x]),
+        "-f", File, .. Others.SelectMany(x => (string[])["-f", x]), .. Override == null ? (string[])[] : ["-f", Override], .. args,
     ];
 
     /// <summary>Devuelve el compose ya resuelto. Contiene secretos: no debe registrarse.</summary>

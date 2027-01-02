@@ -55,7 +55,7 @@
           class="nav-item cursor-pointer border-0 bg-transparent font-semibold text-ink md:w-full"
           (click)="showSettings(false)"
         >
-          <svg appIcon="back"></svg>Ajustes
+          <svg appIcon="back"></svg><span class="max-md:hidden">Ajustes</span>
         </button>
         <a class="nav-item" routerLink="/repos" [attr.aria-current]="current('repos')"
           ><svg appIcon="repos"></svg
@@ -75,6 +75,9 @@
         >
         <a class="nav-item" routerLink="/registry" [attr.aria-current]="current('registry')"
           ><svg appIcon="images"></svg>Imágenes</a
+        >
+        <a class="nav-item" routerLink="/muelle" [attr.aria-current]="current('muelle')"
+          ><svg appIcon="muelle"></svg>Muelle</a
         >
       </div>
     }
