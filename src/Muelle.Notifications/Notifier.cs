@@ -70,7 +70,7 @@ public sealed partial class Notifier
                 await sub.WaitAsync(Tick, ct);
             }
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception e) when (ct.IsCancellationRequested && e is OperationCanceledException or Failure) { } // Docker puede fallar justo al apagar
     }
 
     private async Task StepAsync(List<string> topics, CancellationToken ct)
