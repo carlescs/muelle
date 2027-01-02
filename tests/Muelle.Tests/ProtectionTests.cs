@@ -27,7 +27,7 @@ public class ProtectionTests : Test
     [Fact]
     public async Task BlockPeers()
     {
-        foreach (var (ip, want) in new[] { (IPAddress.Loopback, 200), (IPAddress.IPv6Loopback, 200), (null, 403) })
+        foreach (var (ip, want) in new[] { (IPAddress.Loopback, 200), (IPAddress.IPv6Loopback, 200), (IPAddress.Parse("203.0.113.9"), 200), (null, 403) })
         {
             var c = new DefaultHttpContext();
             c.Connection.RemoteIpAddress = ip;

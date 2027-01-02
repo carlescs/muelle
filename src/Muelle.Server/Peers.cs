@@ -42,7 +42,10 @@ internal static class Peers
             {
                 return read();
             }
-            catch (Exception e) when (left > 1 && e is ArgumentException or NetworkInformationException) { }
+            catch (Exception e) when (left > 1 && e is ArgumentException or NetworkInformationException)
+            {
+                // Han cambiado las redes a medias: se vuelven a leer. El último fallo sí sale.
+            }
         }
     }
 

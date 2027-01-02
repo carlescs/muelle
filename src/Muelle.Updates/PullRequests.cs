@@ -95,12 +95,18 @@ public sealed partial class UpdateChecker
         var title = $"chore: actualiza {shortName} de {name.Tag} a {update.NewerTag}";
         var commit = await gitHub.CommitAsync(head, tree, files, title, ct);
 
+        return await gitHub.OpenAsync(branch, target, head, commit, title, Describe(x, update, change, $"`{shortName}` de `{name.Tag}`", files), ct);
+    }
+
+    /// <summary>El texto del pull request. What es la imagen y la versión que tiene.</summary>
+    private string Describe(Stack x, ServiceUpdate update, ImageChange change, string what, List<NewTreeEntry> files)
+    {
         var services = Result(x.Name)!.Services.Where(s => s.Image == update.Image).Select(s => $"`{s.Service}`");
-        var body = $"Cambia el tag de `{shortName}` de `{name.Tag}` a `{update.NewerTag}` en {string.Join(" y ", files.Select(f => $"`{f.Path}`"))}.\n\nStack `{x.Name}`, servicios: {string.Join(", ", services)}.\n";
+        var body = $"Cambia el tag de {what} a `{update.NewerTag}` en {string.Join(" y ", files.Select(f => $"`{f.Path}`"))}.\n\nStack `{x.Name}`, servicios: {string.Join(", ", services)}.\n";
         if (change.Variables.Count > 0) body += $"\nVariables cambiadas: {string.Join(", ", change.Variables.Select(v => $"`{v}`"))}.\n";
         if (change.Others.Count > 0) body += $"\n**También cambian de versión**, porque usan lo mismo: {string.Join(", ", change.Others.Select(o => $"`{o}`"))}.\n";
         if (GitHubRepo.Match(update.Source) is { Success: true } m) body += $"\nNotas de versión: https://github.com/{m.Groups[1].Value}/releases\n";
-        return await gitHub.OpenAsync(branch, target, head, commit, title, body + "\nCreado desde Muelle.", ct);
+        return body + "\nCreado desde Muelle.";
     }
 
     /// <summary>
