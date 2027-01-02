@@ -135,6 +135,20 @@ public sealed partial class UpdateChecker(StateStore store, DockerClient docker,
         }
     }
 
+    /// <summary>Busca novedades para la imagen de un solo contenedor. Devuelve null si no hay con qué compararla.</summary>
+    internal async Task<ServiceUpdate?> CheckAsync(Container x, CancellationToken ct)
+    {
+        await checking.WaitAsync(ct);
+        try
+        {
+            return (await ServiceAsync(x, ct)).Item1;
+        }
+        finally
+        {
+            checking.Release();
+        }
+    }
+
     /// <summary>
     /// Comprueba la imagen de un contenedor. Devuelve null si no hay con qué compararla: se construyó
     /// en el NAS o solo se conoce su digest, como tras una vuelta atrás. Offline indica que no se pudo

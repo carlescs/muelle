@@ -12,6 +12,9 @@ public static class Topics
     /// <summary>Un cambio en el estado guardado: despliegues, stacks o repositorios.</summary>
     public const string State = "state";
 
+    /// <summary>La actualización de Muelle ha avanzado o hay una versión nueva.</summary>
+    public const string SelfUpdate = "self-update";
+
     /// <summary>Un cambio en los contenedores de un stack.</summary>
     public static string Containers(string stack) => "containers:" + stack;
 

@@ -11,7 +11,6 @@ namespace Muelle.Docker;
 [JsonSerializable(typeof(ComposeConfig))]
 [JsonSerializable(typeof(List<Inspected>))]
 [JsonSerializable(typeof(List<Image>))]
-[JsonSerializable(typeof(List<Mount>))]
 [JsonSerializable(typeof(List<string>))]
 internal sealed partial class DockerJson : JsonSerializerContext
 {
@@ -38,6 +37,7 @@ internal sealed class Inspected
     public ConfigInfo Config { get; set => field = value ?? new(); } = new();
     public HostInfo HostConfig { get; set => field = value ?? new(); } = new();
     public NetworkInfo NetworkSettings { get; set => field = value ?? new(); } = new();
+    public List<Mount>? Mounts { get; set; }
 
     /// <summary>
     /// Resume su configuración. Deja fuera lo que cambia solo con recrearlo, como el nombre del equipo o
@@ -114,11 +114,13 @@ internal sealed class Inspected
     }
 }
 
-internal sealed record Mount(string? Source, string? Destination);
+/// <summary>Algo montado en un contenedor. Source es la ruta en el equipo.</summary>
+public sealed record Mount(string? Type, string? Source, string? Destination);
 
 /// <summary>Una imagen descargada o construida en el NAS.</summary>
 public sealed class Image
 {
+    public string Id { get; set => field = value ?? ""; } = "";
     public List<string> RepoDigests { get; set => field = value ?? []; } = [];
     public string Os { get; set => field = value ?? ""; } = "";
     public string Architecture { get; set => field = value ?? ""; } = "";

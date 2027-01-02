@@ -35,6 +35,7 @@ internal sealed class App(Func<string, string?> environment, TextWriter output)
         ["healthcheck"] => HealthcheckAsync(stop),
         ["reset-password", var username] => ResetPasswordAsync(username, stop),
         ["forget-secrets"] => ForgetSecretsAsync(stop),
+        ["replace"] => ReplaceAsync(stop), // solo lo usa el contenedor auxiliar con el que Muelle se actualiza
         _ => throw new Failure("uso: muelle [healthcheck | reset-password <usuario> | forget-secrets]"),
     };
 
@@ -62,6 +63,28 @@ internal sealed class App(Func<string, string?> environment, TextWriter output)
         await output.WriteLineAsync("Secretos olvidados. Reinicia Muelle y vuelve a escribir los tokens, las variables y los avisos.".AsMemory(), CancellationToken.None);
     }
 
+    private Task ReplaceAsync(CancellationToken ct)
+    {
+        var dir = DataDir();
+        return new Replacement(new DockerClient(dir, new Commands(dir, SearchPath)), dir).RunAsync(ct);
+    }
+
+    /// <summary>
+    /// Este Muelle es el anterior, al que se vuelve porque uno más nuevo no funcionaba: puede recuperar la base
+    /// de datos. En cualquier otro caso se perdería lo hecho con la versión nueva.
+    /// </summary>
+    private static bool Reverting(string dir)
+    {
+        try
+        {
+            return SelfUpdate.Read(dir)?.Phase == SelfUpdatePhase.Reverting;
+        }
+        catch (Failure)
+        {
+            return false;
+        }
+    }
+
     private async Task ServeAsync(CancellationToken stop)
     {
         var every = Interval("MUELLE_POLL_INTERVAL", "2m", TimeSpan.FromSeconds(10), "10s, por ejemplo 2m");
@@ -69,7 +92,7 @@ internal sealed class App(Func<string, string?> environment, TextWriter output)
         var dir = DataDir();
 
         await using var db = await Db.ConnectAsync(environment, stop);
-        var store = await StateStore.OpenAsync(dir, db, stop);
+        var store = await StateStore.OpenAsync(dir, db, stop, restore: Reverting(dir));
         var users = new AuthService(db);
         await users.PrepareSetupAsync(Setting("MUELLE_PASSWORD", ""), stop);
         // Lo último en cerrarse, para enviar también lo que pase al apagar.
@@ -81,9 +104,15 @@ internal sealed class App(Func<string, string?> environment, TextWriter output)
         var updates = new UpdateChecker(store, docker, Setting("MUELLE_GITHUB_TOKEN", ""));
         var notifier = new Notifier(store, docker, updates);
 
+        var self = new SelfUpdater(store, docker, updates, engine.PauseAsync);
+        await self.ResumeAsync(stop);
+
         // También se apaga todo si falla una parte.
         using var ending = CancellationTokenSource.CreateLinkedTokenSource(stop);
-        var server = new HttpServer(engine, users, updates, telemetry, notifier, ending.Token) { Warning = await docker.MountWarningAsync(stop) };
+        var server = new HttpServer(engine, users, updates, telemetry, notifier, ending.Token)
+        {
+            Warning = await docker.MountWarningAsync(stop), SelfUpdater = self,
+        };
         if (server.Warning != "") Log.Warn("AVISO: " + server.Warning);
 
         // Dos puertos: el de webhooks se puede publicar en internet sin exponer la interfaz.
@@ -98,6 +127,7 @@ internal sealed class App(Func<string, string?> environment, TextWriter output)
             engine.WorkAsync(ending.Token), engine.PollAsync(every, ending.Token),
             engine.WatchContainersAsync(ending.Token), updates.RunAsync(updatesEvery, ending.Token),
             engine.WatchDriftAsync(ending.Token), notifier.RunAsync(ending.Token),
+            self.RunAsync(updatesEvery, ending.Token),
         ];
         try
         {

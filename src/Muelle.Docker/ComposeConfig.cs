@@ -21,6 +21,9 @@ public sealed class ComposeConfig
     public sealed class Service
     {
         public JsonElement? Build { get; set; }
+        public string? Image { get; set; }
+        /// <summary>Contiene secretos. Compose escribe cada «$» como «$$».</summary>
+        public Dictionary<string, string?> Environment { get; set => field = value ?? []; } = [];
         public JsonElement? Provider { get; set; }
         public List<Volume> Volumes { get; set => field = value ?? []; } = [];
         public List<Reference> Configs { get; set => field = value ?? []; } = [];
@@ -45,10 +48,10 @@ public sealed class ComposeConfig
         internal bool Rolls => Chosen || Labels.GetValueOrDefault(RollingLabel) == "true";
     }
 
-    public sealed record Volume(string? Type, string? Source);
+    public sealed record Volume(string? Type, string? Source, string? Target);
     public sealed record Reference(string? Source);
     public sealed record FileSource(string? File);
-    public sealed record Port(string? Published);
+    public sealed record Port(string? Published, int? Target, string? Protocol);
     public sealed record DeployInfo(int? Replicas);
 
     /// <summary>Algún servicio se construye desde el repositorio.</summary>

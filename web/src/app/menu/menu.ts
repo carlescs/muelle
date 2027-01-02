@@ -15,7 +15,7 @@ import { Session } from '../core/session';
 import { ROLE_NAMES } from '../shared/roles';
 import { Icon } from './icon';
 
-const SETTINGS = ['repos', 'users', 'notifications', 'telemetry', 'registry'];
+const SETTINGS = ['repos', 'users', 'notifications', 'telemetry', 'registry', 'muelle'];
 
 /**
  * Un solo menú: barra inferior de pestañas en el móvil, barra lateral desde 768 px. En las dos, los

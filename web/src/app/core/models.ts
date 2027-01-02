@@ -115,6 +115,24 @@ export interface ServiceUpdate {
   error?: string;
 }
 
+/** La actualización del propio Muelle. */
+export interface SelfUpdate {
+  /** Su imagen, si se ha podido comprobar. */
+  found: (ServiceUpdate & { source?: string }) | null;
+  /** Por qué no puede actualizarse solo. */
+  problem: string;
+  /** La que está en marcha o la última. */
+  run: {
+    phase: 'waiting' | 'preparing' | 'replacing' | 'reverting' | 'done' | 'failed';
+    busy: boolean;
+    user: string;
+    error: string;
+    started: string;
+    finished: string | null;
+  } | null;
+  log: string;
+}
+
 export interface UpdateCheck {
   checked: string;
   services: ServiceUpdate[];

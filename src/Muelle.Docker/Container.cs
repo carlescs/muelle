@@ -25,6 +25,8 @@ public sealed record Container
     /// <summary>Hash de lo que alguien puede cambiar en él. Recrearlo igual no lo cambia.</summary>
     [JsonIgnore]
     public string Settings { get; init; } = "";
+    [JsonIgnore]
+    public List<Mount> Mounts { get; init; } = [];
     /// <summary>Docker lo reiniciaría siempre salvo que alguien lo detenga.</summary>
     [JsonIgnore]
     public bool AlwaysOn { get; init; }

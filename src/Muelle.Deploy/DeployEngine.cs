@@ -16,6 +16,7 @@ public sealed partial class DeployEngine(StateStore store, GitClient git, Docker
 {
     private readonly Signal wake = new();
     private readonly SemaphoreSlim checking = new(1);
+    private readonly SemaphoreSlim deploying = new(1); // lo tiene el despliegue en curso, o quien los ha pausado
 
     /// <summary>
     /// El despliegue en curso ha empezado a cambiar contenedores y aún no se sabe si funcionan. Basta
@@ -62,6 +63,28 @@ public sealed partial class DeployEngine(StateStore store, GitClient git, Docker
         return id;
     }
 
+    /// <summary>
+    /// Espera a que termine el despliegue en curso e impide que empiecen otros hasta que se libere lo que
+    /// devuelve. Los que lleguen se quedan en cola.
+    /// </summary>
+    public async Task<IDisposable> PauseAsync(CancellationToken ct)
+    {
+        await deploying.WaitAsync(ct);
+        return new Paused(this);
+    }
+
+    private sealed class Paused(DeployEngine engine) : IDisposable
+    {
+        private bool released;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref released, true)) return;
+            engine.deploying.Release();
+            engine.wake.Set();
+        }
+    }
+
     /// <summary>Interrumpe un UpdateAsync que no tiene nada que cambiar.</summary>
     private sealed class NothingException : Exception;
 
@@ -74,17 +97,28 @@ public sealed partial class DeployEngine(StateStore store, GitClient git, Docker
         {
             while (true)
             {
-                if (await NextAsync() is not { } next)
-                {
-                    await wake.WaitAsync(TimeSpan.FromSeconds(30), ct);
-                    continue;
-                }
-                await ExecuteAsync(next, ct);
-                ct.ThrowIfCancellationRequested(); // queda en "running" y al arrancar se marcará como interrumpido
-                await SaveResultAsync(next, ct);
+                if (!await DeployNextAsync(ct)) await wake.WaitAsync(TimeSpan.FromSeconds(30), ct);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+    }
+
+    /// <summary>Ejecuta el siguiente de la cola, si lo hay.</summary>
+    private async Task<bool> DeployNextAsync(CancellationToken ct)
+    {
+        await deploying.WaitAsync(ct);
+        try
+        {
+            if (await NextAsync() is not { } next) return false;
+            await ExecuteAsync(next, ct);
+            ct.ThrowIfCancellationRequested(); // queda en "running" y al arrancar se marcará como interrumpido
+            await SaveResultAsync(next, ct);
+            return true;
+        }
+        finally
+        {
+            deploying.Release();
+        }
     }
 
     /// <summary>
