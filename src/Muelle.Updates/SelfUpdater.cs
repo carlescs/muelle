@@ -19,6 +19,7 @@ public sealed class SelfUpdater(StateStore store, DockerClient docker, UpdateChe
     private SelfUpdate? current; // protegido por gate, como requested
     private bool requested;
     private IDisposable? paused;
+    private int missing; // cuántas veces no se ha encontrado el auxiliar
 
     /// <summary>Cada cuánto se mira si el auxiliar ha avanzado.</summary>
     internal TimeSpan Every { get; set; } = TimeSpan.FromSeconds(1);
@@ -200,18 +201,14 @@ public sealed class SelfUpdater(StateStore store, DockerClient docker, UpdateChe
     /// <summary>Espera a que el auxiliar termine. Si era para sustituir este contenedor, no llega a volver.</summary>
     private async Task FollowAsync(CancellationToken ct)
     {
-        var missing = 0;
         var warned = "";
         long length = 0;
+        missing = 0;
         while (true)
         {
             try
             {
-                var now = SelfUpdate.Read(store.Dir) ?? Current!.End("ha desaparecido el fichero de la actualización");
-                // Preparing la escribe este proceso: si sigue así, es de otro que no llegó a arrancar el auxiliar.
-                if (now.Phase == SelfUpdatePhase.Preparing) now = now.End("Muelle se reinició antes de empezar");
-                else if (!now.Ended && !await docker.ExistsAsync(now.Helper, ct) && ++missing > 3)
-                    now = now.End((await OwnAsync(ct)).ImageId == now.To ? "" : $"el contenedor {now.Helper} ha desaparecido antes de terminar");
+                var now = await ProgressAsync(ct);
                 var size = new FileInfo(SelfUpdate.LogPath(store.Dir)) is { Exists: true } f ? f.Length : 0;
                 var changed = now.Phase != Current!.Phase || size != length;
                 (Current, length) = (now, size);
@@ -226,6 +223,17 @@ public sealed class SelfUpdater(StateStore store, DockerClient docker, UpdateChe
             await Task.Delay(Every, ct);
         }
         await SettleAsync(ct);
+    }
+
+    /// <summary>Lee por dónde va la actualización y la da por terminada si ya nadie puede seguirla.</summary>
+    private async Task<SelfUpdate> ProgressAsync(CancellationToken ct)
+    {
+        if (SelfUpdate.Read(store.Dir) is not { } now) return Current!.End("ha desaparecido el fichero de la actualización");
+        // Preparing la escribe este proceso: si sigue así, es de otro que no llegó a arrancar el auxiliar.
+        if (now.Phase == SelfUpdatePhase.Preparing) return now.End("Muelle se reinició antes de empezar");
+        if (now.Ended || await docker.ExistsAsync(now.Helper, ct) || ++missing <= 3) return now;
+        var updated = (await OwnAsync(ct)).ImageId == now.To;
+        return now.End(updated ? "" : $"el contenedor {now.Helper} ha desaparecido antes de terminar");
     }
 
     /// <summary>Recoge el resultado, quita lo que sobra y deja que sigan los despliegues.</summary>
